@@ -1,0 +1,138 @@
+# ちゃっぴーと一緒にブログ運営を自動化してみる
+
+## 1. プロジェクトの背景
+
+ChatGPT（以下、ちゃっぴー）と共同で、ブログ運営の自動化プロジェクトを開始します。
+
+既存のGitHubリポジトリを活用し、ブログの移行、記事の品質改善、技術リンク集の更新、記事投稿の自動化を段階的に実現します。
+
+今回の作業は第0回として、プロジェクトの基盤を構築することを目的とします。
+
+## 2. 関連URL
+
+- GitHubリポジトリ
+  [https://github.com/Interested-In-Spresense/qiita-articles](https://github.com/Interested-In-Spresense/qiita-articles)
+- 旧ブログ（livedoor）
+  [https://spresense.livedoor.blog/](https://spresense.livedoor.blog/)
+- 新ブログ（はてなブログ）
+  [https://spresense.hatenablog.com/](https://spresense.hatenablog.com/)
+- Spresense技術リンク集
+  [https://spresense.livedoor.blog/archives/35066691.html](https://spresense.livedoor.blog/archives/35066691.html)
+- プロジェクトの連載予告記事
+  [https://spresense.hatenablog.com/entry/2026/12/02/093929](https://spresense.hatenablog.com/entry/2026/12/02/093929)
+- 移行後の文字色に問題がある記事の例
+  [https://spresense.hatenablog.com/entry/40371224](https://spresense.hatenablog.com/entry/40371224)
+
+## 3. プロジェクトの要求仕様
+
+以下の機能を段階的に実現する。
+
+1. livedoorブログとはてなブログの記事を全件比較する。
+2. 移行済み・未移行の記事を特定する。
+3. 新旧ブログの記事URL対応表を作成する。
+4. 画像リンクの異常や旧ブログへの依存を検出する。
+5. 移行済み記事の文字色や表示崩れを自動検出する。
+6. 問題のある記事のHTMLを安全に修正する。
+7. はてなブログの記事をGitHubで管理する。
+8. AtomPub APIによる記事の投稿・更新を実現する。
+9. Spresense技術リンク集をGitで管理する。
+10. 技術リンク集の更新とリンク切れ検査を自動化する。
+11. livedoorブログからはてなブログへの自動ジャンプを実現する。
+12. 一連の開発過程をブログの連載記事として公開する。
+
+## 4. 基本方針
+
+- 既存のQiita記事管理機能を壊さないこと。
+- 現在のはてなブログのテーマやデザインを変更しないこと。
+- 表示上の問題は、原則として記事本文のHTMLを修正することで解決すること。
+- 記事の文章、画像、ソースコード、意図的な装飾は可能な限り維持すること。
+- 正常な記事は変更しないこと。
+- 記事の変更前にはバックアップを取得すること。
+- 自動修正の前後で差分を確認できること。
+- ブログへの書き込み処理は、原則としてdry-runを標準とすること。
+- APIキーや認証情報をGitにコミットしないこと。
+- 既存の記事URLを可能な限り維持すること。
+- できるだけ無料で利用できる技術を採用すること。
+- ドキュメントは日本語で記述すること。
+- 手作業を最小限にすること。
+
+## 5. ディレクトリ構成
+
+```
+blog-automation/
+├── README.md
+├── docs/
+│   ├── roadmap.md
+│   ├── design.md
+│   └── development-log.md
+├── articles/
+├── scripts/
+├── data/
+├── reports/
+├── tests/
+├── backups/
+├── .gitignore
+└── .env.example
+```
+
+## 6. 開発体制
+
+| 役割 | 担当 | 責任 |
+|---|---|---|
+| プロジェクトオーナー | ユーザー | 最終判断、ブログ公開 |
+| 企画・設計 | ChatGPT | 要求整理、設計、実装指示、レビュー |
+| 実装・テスト | GitHub Copilot | リポジトリ調査、実装、テスト、開発記録 |
+
+## 7. 開発状況
+
+- **第0回**: 開発環境の構築（進行中）
+  - ディレクトリ構成の作成
+  - ドキュメントの作成
+  - 認証情報管理の設定
+
+## 8. 今後の予定
+
+- 第1回: 新旧ブログの記事を全件比較する
+- 第2回: 新旧ブログの記事URL対応表を作成する
+- 以降、全12回の連載を予定
+
+詳細は [docs/roadmap.md](docs/roadmap.md) を参照してください。
+
+## 9. 使用技術
+
+- **言語**: Python 3.8+
+- **スクレイピング**: Beautiful Soup, Playwright
+- **ブログAPI**: はてなブログ AtomPub API
+- **形式**: JSON, YAML, Markdown
+- **CI/CD**: GitHub Actions
+- **ドキュメント**: Markdown
+
+詳細は [docs/design.md](docs/design.md) を参照してください。
+
+## 10. 設定方法
+
+### 環境変数の設定
+
+`.env.example` を参考に `.env` ファイルを作成してください。
+
+```bash
+cp .env.example .env
+# .env を編集して認証情報を設定
+```
+
+### セキュリティ
+
+`.gitignore` により以下のファイルは自動的に除外されます：
+
+- `.env` (認証情報)
+- `credentials.json` (ブログAPI認証)
+- `backups/articles/` (バックアップ)
+- キャッシュファイル
+
+## 11. ライセンス
+
+このプロジェクトはブログ記事の自動化を目的としています。
+
+## 12. お問い合わせ
+
+プロジェクトに関するご質問やご提案は GitHub Issues でお願いします。
