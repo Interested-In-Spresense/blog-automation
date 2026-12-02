@@ -21,13 +21,14 @@
 
 ### 第0回：プロジェクトの立ち上げ・開発環境の構築
 
-**公開状況**: 未公開（現在進行中）
+**公開状況**: 実装完了（投稿予定）
 
 **目的**
 - 既存リポジトリの調査
 - プロジェクト用ディレクトリ構成の作成
 - ドキュメント基盤の構築
 - セキュリティ対策の実装
+- **はてなブログ投稿機能の先行実装** ⭐ 追加
 
 **作業内容**
 - 既存のqiita-articlesリポジトリの構成を把握
@@ -35,13 +36,21 @@
 - README.md, roadmap.md, design.md, development-log.mdの作成
 - .gitignore, .env.exampleの作成
 - 認証情報漏洩防止策の確認
+- **Markdownファイルの読み込みとYAML Front Matter解析** ⭐ 追加
+- **はてなブログAtomPub API対応スクリプトの実装** ⭐ 追加
+- **GitHub Actions ワークフローの作成** ⭐ 追加
+- **テストコードの整備** ⭐ 追加
 
 **成果物**
 - blog-automationリポジトリの基本構成
 - プロジェクト全体の設計書
 - 開発プロセスのドキュメント
+- **はてなブログ投稿スクリプト（publish_hatena.py）** ⭐ 追加
+- **GitHub Actions ワークフロー（publish-hatena.yml）** ⭐ 追加
+- **テストコード（test_publish_hatena.py）** ⭐ 追加
+- **正式な記事原稿（articles/00-project-start.md）** ⭐ 追加
 
-**進捗**: 🔄 進行中
+**進捗**: ✅ 完了（投稿待機中）
 
 ---
 

@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""
+はてなブログ投稿スクリプトのテストコード
+"""
+
+import sys
+import json
+import tempfile
+from pathlib import Path
+from unittest import TestCase, mock
+
+# sys.path に scripts ディレクトリを追加
+sys.path.insert(0, str(Path(__file__).parent.parent / 'scripts'))
+
+from publish_hatena import HatenaAPIClient, ArticleMetadata
+
+
+class TestArticleMetadata(TestCase):
+    """ArticleMetadata クラスのテスト"""
+    
+    def test_metadata_initialization(self):
+        """メタデータの初期化テスト"""
+        metadata = ArticleMetadata(
+            title="テスト記事",
+            categories=["テスト", "自動化"],
+            draft=True,
+            content="本文です"
+        )
+        
+        self.assertEqual(metadata.title, "テスト記事")
+        self.assertEqual(metadata.categories, ["テスト", "自動化"])
+        self.assertTrue(metadata.draft)
+        self.assertEqual(metadata.content, "本文です")
+
+
+class TestHatenaAPIClient(TestCase):
+    """HatenaAPIClient クラスのテスト"""
+    
+    def setUp(self):
+        """テスト前処理"""
+        self.client = HatenaAPIClient(
+            hatena_id="test_user",
+            blog_id="test.hatenablog.com",
+            api_key="test_key",
+            dry_run=True
+        )
+    
+    def test_client_initialization(self):
+        """クライアント初期化テスト"""
+        self.assertEqual(self.client.hatena_id, "test_user")
+        self.assertEqual(self.client.blog_id, "test.hatenablog.com")
+        self.assertTrue(self.client.dry_run)
+    
+    def test_parse_markdown_file_valid(self):
+        """有効なMarkdownファイルの解析"""
+        content = """---
+title: "テスト記事"
+categories: ["テスト", "自動化"]
+draft: true
+---
+
+## 本文
+
+これはテスト記事です。
+"""
+        
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False, encoding='utf-8') as f:
+            f.write(content)
+            temp_file = Path(f.name)
+        
+        try:
+            metadata = self.client._parse_markdown_file(temp_file)
+            
+            self.assertIsNotNone(metadata)
+            self.assertEqual(metadata.title, "テスト記事")
+            self.assertEqual(metadata.categories, ["テスト", "自動化"])
+            self.assertTrue(metadata.draft)
+            self.assertIn("本文", metadata.content)
+        finally:
+            temp_file.unlink()
+    
+    def test_parse_markdown_file_no_front_matter(self):
+        """Front Matter なしのMarkdownファイルの処理"""
+        content = "# テスト\n\nFront Matter なし"
+        
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False, encoding='utf-8') as f:
+            f.write(content)
+            temp_file = Path(f.name)
+        
+        try:
+            metadata = self.client._parse_markdown_file(temp_file)
+            self.assertIsNone(metadata)
+        finally:
+            temp_file.unlink()
+    
+    def test_parse_markdown_with_japanese_content(self):
+        """日本語記事の処理テスト"""
+        content = """---
+title: "日本語のテスト記事"
+categories: ["プログラミング", "自動化"]
+draft: false
+---
+
+## 導入
+
+これは日本語のテスト記事です。
+
+### サブセクション
+
+ここに詳細を書きます。
+
+```python
+print("日本語テキスト")
+```
+"""
+        
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False, encoding='utf-8') as f:
+            f.write(content)
+            temp_file = Path(f.name)
+        
+        try:
+            metadata = self.client._parse_markdown_file(temp_file)
+            
+            self.assertIsNotNone(metadata)
+            self.assertEqual(metadata.title, "日本語のテスト記事")
+            self.assertIn("導入", metadata.content)
+            self.assertIn("print", metadata.content)
+        finally:
+            temp_file.unlink()
+    
+    def test_article_hash_generation(self):
+        """記事ハッシュの生成テスト"""
+        title = "テスト"
+        content = "本文"
+        
+        hash1 = self.client._get_article_hash(title, content)
+        hash2 = self.client._get_article_hash(title, content)
+        hash3 = self.client._get_article_hash(title, "別の本文")
+        
+        # 同じ記事は同じハッシュ
+        self.assertEqual(hash1, hash2)
+        
+        # 異なる記事は異なるハッシュ
+        self.assertNotEqual(hash1, hash3)
+    
+    def test_duplicate_post_prevention(self):
+        """二重投稿防止機構のテスト"""
+        title = "テスト記事"
+        content = "テスト本文"
+        
+        # 最初は投稿されていない
+        result = self.client._is_already_published(title, content)
+        self.assertIsNone(result)
+        
+        # 投稿を記録
+        self.client._record_published_article(
+            title=title,
+            content=content,
+            entry_id="test_123",
+            url="https://test.hatenablog.com/entry/test_123"
+        )
+        
+        # 再度チェック
+        result = self.client._is_already_published(title, content)
+        self.assertIsNotNone(result)
+        self.assertEqual(result["entry_id"], "test_123")
+    
+    def test_dry_run_mode(self):
+        """dry-run モードのテスト"""
+        content = """---
+title: "dry-run テスト"
+categories: ["テスト"]
+draft: true
+---
+
+テスト本文
+"""
+        
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False, encoding='utf-8') as f:
+            f.write(content)
+            temp_file = Path(f.name)
+        
+        try:
+            success, message, url = self.client.publish(temp_file, mode='dry-run')
+            
+            self.assertTrue(success)
+            self.assertIn("dry-run", message)
+            # dry-run では URL は返されない（実際には投稿されていない）
+            self.assertEqual(url, "")
+        finally:
+            temp_file.unlink()
+    
+    def test_file_not_found(self):
+        """ファイルが見つからない場合のテスト"""
+        success, message, url = self.client.publish(Path("/nonexistent/file.md"))
+        
+        self.assertFalse(success)
+        self.assertIn("ファイルが見つかりません", message)
+    
+    def test_atom_xml_generation(self):
+        """Atom XML生成のテスト"""
+        metadata = ArticleMetadata(
+            title="XML テスト",
+            categories=["テスト", "XML"],
+            draft=True,
+            content="テスト <content> です"
+        )
+        
+        xml = self.client._build_atom_xml(metadata)
+        
+        # XML に必要な要素が含まれているか確認
+        self.assertIn("<title>XML テスト</title>", xml)
+        self.assertIn("<app:draft>yes</app:draft>", xml)
+        self.assertIn("<category term=\"テスト\" />", xml)
+        self.assertIn("<category term=\"XML\" />", xml)
+    
+    def test_xml_special_characters(self):
+        """XML特殊文字のエスケープテスト"""
+        metadata = ArticleMetadata(
+            title='&テスト<>"',
+            categories=["テスト"],
+            draft=False,
+            content='本文 & <tag> "です"'
+        )
+        
+        xml = self.client._build_atom_xml(metadata)
+        
+        # 特殊文字が正しくエスケープされているか確認
+        self.assertIn("&amp;", xml)
+        self.assertNotIn('&テスト', xml)  # 生の & が残っていない
+    
+    def test_connection_url_generation(self):
+        """接続URL生成のテスト"""
+        url = self.client._get_connection_url()
+        expected = "https://blog.hatena.ne.jp/test_user/test.hatenablog.com/atom/entry"
+        self.assertEqual(url, expected)
+    
+    @mock.patch('publish_hatena.requests.Session.get')
+    def test_verify_connection_success(self, mock_get):
+        """接続確認の成功テスト（Basic認証）"""
+        mock_response = mock.Mock()
+        mock_response.status_code = 200
+        mock_get.return_value = mock_response
+        
+        success, message = self.client._verify_connection()
+        
+        self.assertTrue(success)
+        self.assertIn("成功", message)
+        
+        # Basic認証が正しく使用されているか確認
+        call_args = mock_get.call_args
+        self.assertIn('auth', call_args.kwargs)
+        self.assertEqual(call_args.kwargs['auth'], ("test_user", "test_key"))
+    
+    @mock.patch('publish_hatena.requests.Session.get')
+    def test_verify_connection_auth_failure(self, mock_get):
+        """接続確認の認証失敗テスト"""
+        mock_response = mock.Mock()
+        mock_response.status_code = 401
+        mock_get.return_value = mock_response
+        
+        success, message = self.client._verify_connection()
+        
+        self.assertFalse(success)
+        self.assertIn("認証", message)
+    
+    @mock.patch('publish_hatena.requests.Session.post')
+    def test_post_entry_success(self, mock_post):
+        """記事投稿の成功テスト（Basic認証）"""
+        response_xml = """<?xml version="1.0" encoding="UTF-8"?>
+<entry xmlns="http://www.w3.org/2005/Atom">
+    <id>https://test.hatenablog.com/entry/123456</id>
+    <title>Test Article</title>
+</entry>"""
+        
+        mock_response = mock.Mock()
+        mock_response.status_code = 201
+        mock_response.text = response_xml
+        mock_post.return_value = mock_response
+        
+        success, message, url = self.client._post_entry("<entry></entry>")
+        
+        self.assertTrue(success)
+        self.assertIn("投稿成功", message)
+        self.assertIn("https://test.hatenablog.com/entry/123456", url)
+        
+        # Basic認証が正しく使用されているか確認
+        call_args = mock_post.call_args
+        self.assertIn('auth', call_args.kwargs)
+        self.assertEqual(call_args.kwargs['auth'], ("test_user", "test_key"))
+    
+    @mock.patch('publish_hatena.requests.Session.post')
+    def test_post_entry_auth_failure(self, mock_post):
+        """記事投稿の認証失敗テスト"""
+        mock_response = mock.Mock()
+        mock_response.status_code = 401
+        mock_post.return_value = mock_response
+        
+        success, message, url = self.client._post_entry("<entry></entry>")
+        
+        self.assertFalse(success)
+        self.assertIn("認証", message)
+    
+    def test_extract_entry_id(self):
+        """URLからentry IDを抽出するテスト"""
+        url1 = "https://spresense.hatenablog.com/entry/123456"
+        self.assertEqual(self.client._extract_entry_id(url1), "123456")
+        
+        url2 = "https://spresense.hatenablog.com/entry/123456/"
+        self.assertEqual(self.client._extract_entry_id(url2), "123456")
+        
+        url3 = ""
+        result = self.client._extract_entry_id(url3)
+        self.assertTrue(result.startswith("unknown_"))
+    
+    @mock.patch('publish_hatena.requests.Session.get')
+    def test_https_certificate_verification(self, mock_get):
+        """HTTPS証明書検証の確認テスト"""
+        mock_response = mock.Mock()
+        mock_response.status_code = 200
+        mock_get.return_value = mock_response
+        
+        self.client._verify_connection()
+        
+        # verify パラメータが True または デフォルト（検証有効）であることを確認
+        call_args = mock_get.call_args
+        # verify パラメータが明示的に False でないことを確認
+        if 'verify' in call_args.kwargs:
+            self.assertNotEqual(call_args.kwargs['verify'], False)
+
+
+if __name__ == '__main__':
+    import unittest
+    unittest.main()

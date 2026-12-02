@@ -1,0 +1,94 @@
+name: Publish to Hatena Blog
+
+on:
+  workflow_dispatch:
+    inputs:
+      article_file:
+        description: 'Markdownファイル（articles/配下、拡張子なし）'
+        required: true
+        type: string
+      mode:
+        description: '実行モード'
+        required: true
+        type: choice
+        options:
+          - dry-run
+          - draft
+          - publish
+        default: dry-run
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      
+      - name: Validate file path
+        run: |
+          FILE="articles/${{ github.event.inputs.article_file }}.md"
+          if [ ! -f "$FILE" ]; then
+            echo "Error: File not found: $FILE"
+            exit 1
+          fi
+          echo "FILE=$FILE" >> $GITHUB_ENV
+      
+      - name: Publish article (dry-run)
+        if: github.event.inputs.mode == 'dry-run'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          python scripts/publish_hatena.py "${{ env.FILE }}" --mode dry-run
+      
+      - name: Publish article (draft)
+        if: github.event.inputs.mode == 'draft'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          python scripts/publish_hatena.py "${{ env.FILE }}" --mode draft
+      
+      - name: Debug Secrets (publish)
+        if: github.event.inputs.mode == 'publish'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+        run: |
+          echo "HATENA_ID length: ${#HATENA_ID}"
+          echo "HATENA_API_KEY length: ${#HATENA_API_KEY}"
+      
+      - name: Publish article (publish)
+        if: github.event.inputs.mode == 'publish'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          python scripts/publish_hatena.py "${{ env.FILE }}" --mode publish
+      
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: publish-logs
+          path: |
+            logs/
+          retention-days: 30

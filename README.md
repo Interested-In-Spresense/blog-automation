@@ -120,6 +120,102 @@ cp .env.example .env
 # .env を編集して認証情報を設定
 ```
 
+## 10. 設定方法
+
+### 環境変数の設定
+
+`.env.example` を参考に `.env` ファイルを作成してください。
+
+```bash
+cp .env.example .env
+# .env を編集して認証情報を設定
+```
+
+### はてなブログAPIキーの取得
+
+1. [はてなブログの設定画面](https://blog.hatena.ne.jp/my/config/detail)を開く
+2. 「AtomPub」セクションを探す
+3. APIキーを確認またはリセット
+
+### GitHub Actions Secretsの設定
+
+リポジトリの Settings → Secrets and variables → Actions で以下を設定：
+
+- `HATENA_ID`: はてなID
+- `HATENA_API_KEY`: APIキー（基本認証用）
+- `HATENA_BLOG_ID`: ブログID（例：spresense.hatenablog.com）
+
+### はてなブログAPIの認証方式
+
+このプロジェクトでは、はてなブログの AtomPub API に対して **Basic認証** を使用します。
+
+**仕様**:
+- 認証方式：HTTPS + Basic認証
+- ユーザー名：`HATENA_ID`（はてなID）
+- パスワード：`HATENA_API_KEY`（APIキー）
+- エンドポイント：`https://blog.hatena.ne.jp/{HATENA_ID}/{HATENA_BLOG_ID}/atom/entry`
+- HTTPS証明書検証：有効（無効化しない）
+
+**実装例（Python requests）**:
+```python
+response = requests.get(
+    "https://blog.hatena.ne.jp/user_id/blog.hatenablog.com/atom/entry",
+    auth=("user_id", "api_key")
+)
+```
+
+詳細は [はてなブログ AtomPub API ドキュメント](https://developer.hatena.ne.jp/ja/documents/blog/apis/atom/) を参照してください。
+
+### ローカルでのdry-run
+
+```bash
+# 環境変数を設定
+export HATENA_ID="your_hatena_id"
+export HATENA_API_KEY="your_api_key"
+export HATENA_BLOG_ID="spresense.hatenablog.com"
+
+# dry-run 実行（ブログへの書き込みなし、接続確認のみ）
+python scripts/publish_hatena.py articles/00-project-start.md --mode dry-run
+```
+
+### GitHub Actionsでの投稿
+
+1. GitHub リポジトリの「Actions」タブを開く
+2. 「Publish to Hatena Blog」を選択
+3. 「Run workflow」をクリック
+4. 以下を入力：
+   - Article File: `00-project-start`（拡張子なし）
+   - Mode: `dry-run` / `draft` / `publish` から選択
+5. 実行
+
+### 下書き投稿と公開投稿の違い
+
+- **dry-run**: ブログへの書き込みは行わない。接続確認と記事の検証のみ
+- **draft**: 下書きとして投稿。はてなブログで非公開
+- **publish**: 公開投稿。ブログに表示される
+
+**重要**: 公開投稿は `publish` を明示的に指定した場合のみ実行されます。自動公開は行われません。
+
+### 投稿結果の確認
+
+GitHub Actions の実行ログで、投稿された記事のURLが表示されます。
+
+ログから以下の情報を確認できます：
+
+- 投稿が成功したかどうか
+- 記事のURL
+- エラーメッセージ（失敗時）
+
+### 二重投稿を防止する仕組み
+
+投稿済み記事の情報は、ユーザーのホームディレクトリの `.blog_automation/published_articles.json` に保存されます。
+
+同じ内容の記事を再度投稿しようとすると、自動的に中止されます。
+
+**ファイル**: `~/.blog_automation/published_articles.json`
+
+このファイルは Git 管理外です。
+
 ### セキュリティ
 
 `.gitignore` により以下のファイルは自動的に除外されます：
@@ -128,6 +224,12 @@ cp .env.example .env
 - `credentials.json` (ブログAPI認証)
 - `backups/articles/` (バックアップ)
 - キャッシュファイル
+
+**注意事項**:
+- APIキーを Git リポジトリにコミットしない
+- GitHub Actions Secrets に登録して、ワークフローから参照する
+- ローカル開発時は `.env` ファイルを作成し、`.gitignore` で除外する
+- ログ出力に認証情報が含まれないように注意する
 
 ## 11. ライセンス
 

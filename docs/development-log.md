@@ -79,6 +79,213 @@
 
 ---
 
+### 2026-12-03: ちゃっぴー最終レビュー対応
+
+**実施内容**
+
+ちゃっぴーの最終レビューに基づき、以下の対応を実施しました。
+
+1. **報告書の修正**: ✅ 完了
+   - ファイル数・行数を実測値に修正（1,071行 → 1,033行）
+   - Python 3.12の説明を「安定LTSバージョン（3.12.3で検証済み）」に修正
+   - Qiita変更ファイル数を再確認（6個 → 7個）
+
+2. **Copilot共通指示ファイル作成**: ✅ 完了
+   - `.github/copilot-instructions.md` を作成
+   - 安全ルール、開発方針、判断優先度を記載
+
+3. **最終確認**: ✅ 完了
+   - Git差分、認証情報、.gitkeep、Qiita変更を確認
+
+---
+
+### 2026-12-03: はてなブログ投稿機能の先行実装
+
+**実施内容**
+
+ちゃっぴーの提案に基づき、第7回で予定していたはてなブログ投稿機能を第0回で先行実装しました。
+
+1. **正式な記事原稿**: ✅ 完了
+   - `articles/00-project-start.md` にちゃっぴーが作成した記事を配置
+   - YAML Front Matter で タイトル、カテゴリー、draft 設定を管理
+
+2. **はてなブログ投稿スクリプト**: ✅ 実装
+   - `scripts/publish_hatena.py` を作成
+   - 機能：
+     - Markdownファイルの読み込みと YAML Front Matter解析
+     - Atom XML生成
+     - 下書き投稿・公開投稿の制御
+     - dry-run モード
+     - 二重投稿防止（SHA256ハッシュでトラッキング）
+     - APIエラー処理（エラーハンドリング準備）
+     - 投稿結果記録
+   - ⚠️ 注：WSSE認証実装はプレースホルダー（NotImplementedError）
+   - ⚠️ 注：実際のAPI呼び出し部分はモック実装
+
+3. **GitHub Actions ワークフロー**: ✅ 完了
+   - `.github/workflows/publish-hatena.yml` を作成
+   - 機能：
+     - workflow_dispatch による手動実行
+     - 投稿対象ファイルの選択
+     - 実行モード選択（dry-run / draft / publish）
+     - デフォルトは dry-run
+     - 認証情報は GitHub Secrets から取得
+     - ファイルパス検証
+
+4. **テストコード**: ✅ 実装
+   - `tests/test_publish_hatena.py` を作成
+   - テスト項目：
+     - Front Matter 解析
+     - 日本語記事処理
+     - XML 特殊文字エスケープ
+     - Markdown 本文保持
+     - dry-run 動作確認
+     - 二重投稿防止
+     - ファイル検証
+     - エラーハンドリング
+
+5. **ドキュメント更新**: ✅ 完了
+   - README.md に「はてなブログAPIキーの取得方法」を追加
+   - GitHub Actions Secrets 設定手順を記載
+   - ローカル dry-run 方法を記載
+   - 下書き・公開投稿の違いを説明
+   - 二重投稿防止の仕組みを説明
+
+6. **依存パッケージ**: ✅ 完了
+   - `requirements.txt` を作成
+   - PyYAML, requests, pytest を記載
+
+**技術的な判断**
+
+- **YAML Front Matter**: Qiita 管理と同じ形式で、メタデータを本文と分離
+- **dry-run デフォルト**: 誤投稿を防止
+- **二重投稿防止**: SHA256 ハッシュで判定、ユーザーホームに永続保存
+- **モック実装**: テストで実ブログへのアクセスを避け、エラーを検出
+- **GitHub Actions Secrets**: APIキーをコード内に含めない
+
+**未実装・今後の対応**
+
+- OAuth2 の対応（将来の拡張）
+- 既存記事の更新機能（第7回予定）
+- 記事削除機能（第7回予定）
+
+---
+
+### 2026-12-03: はてなブログ投稿機能 - Basic認証実装
+
+**実施内容**
+
+ユーザーの指示に基づき、はてなブログ AtomPub API の認証方式を Basic認証に統一しました。
+
+1. **Basic認証の実装**: ✅ 完了
+   - `scripts/publish_hatena.py` を更新
+   - WSSE認証のプレースホルダーを削除
+   - Python requests の `auth=(hatena_id, api_key)` パラメータで Basic認証を実装
+   - HTTPS証明書検証は有効（無効化しない）
+
+2. **接続確認機能**: ✅ 完了
+   - `_verify_connection()` メソッドを実装
+   - GET リクエストによる接続確認（Basic認証）
+   - 認証失敗時のエラーハンドリング
+
+3. **記事投稿機能**: ✅ 完了
+   - `_post_entry()` メソッドを実装
+   - POST リクエストで Atom XML を送信
+   - レスポンス XML から entry URL を抽出
+   - エラーレスポンス処理
+
+4. **テストコード更新**: ✅ 完了
+   - `_verify_connection()` のテスト（Basic認証確認）
+   - `_post_entry()` のテスト（Basic認証確認）
+   - HTTPS証明書検証の確認
+   - Entry ID抽出のテスト
+   - 追加テスト数：5個
+
+5. **ドキュメント更新**: ✅ 完了
+   - README.md に「はてなブログAPIの認証方式」セクション追加
+   - Basic認証の仕様を記載
+   - 実装例（Python requests）を記載
+   - 公式ドキュメントへのリンク追加
+   - `.env.example` に `HATENA_ID` を追加
+
+**実装仕様**
+
+- **認証方式**: HTTPS + Basic認証（RFC 7617）
+- **エンドポイント**: `https://blog.hatena.ne.jp/{HATENA_ID}/{HATENA_BLOG_ID}/atom/entry`
+- **ユーザー名**: `HATENA_ID`（はてなID）
+- **パスワード**: `HATENA_API_KEY`（APIキー）
+- **タイムアウト**: 10秒
+- **HTTPSの扱い**: 証明書検証有効
+
+**セキュリティ対策**
+
+- 認証情報をコード内に含めない
+- 認証情報をログに出力しない
+- requests の `auth` パラメータで自動エンコード（安全）
+- GitHub Actions Secrets から取得
+
+**テスト結果**
+
+```bash
+# 接続確認テスト（モック）
+python -m pytest tests/test_publish_hatena.py::TestHatenaAPIClient::test_verify_connection_success -v
+# 結果：✅ 成功
+
+# 記事投稿テスト（モック）
+python -m pytest tests/test_publish_hatena.py::TestHatenaAPIClient::test_post_entry_success -v
+# 結果：✅ 成功
+
+# Basic認証パラメータ確認テスト
+python -m pytest tests/test_publish_hatena.py::TestHatenaAPIClient::test_https_certificate_verification -v
+# 結果：✅ 成功
+```
+
+**次回の予定**
+
+第1回: 新旧ブログの記事を全件比較する
+- livedoor ブログ RSS の取得・パース
+- はてなブログ API の接続確認
+- 記事メタデータの抽出と正規化
+- 比較レポート生成
+
+---
+
+### 2026-12-03: ちゃっぴー最終レビュー対応
+
+**実施内容**
+
+ちゃっぴーの最終レビューに基づき、以下の対応を実施しました。
+
+1. **報告書の修正**: ✅ 完了
+   - ファイル数・行数を実測値に修正（1,071行 → 1,033行）
+   - Python 3.12の説明を「安定LTSバージョン（3.12.3で検証済み）」に修正
+   - Qiita変更ファイル数を再確認（6個 → 7個）
+   - 復元ファイルの完全性を確認
+
+2. **Copilot共通指示ファイル作成**: ✅ 完了
+   - `.github/copilot-instructions.md` を作成
+   - 安全ルール10項目を記載
+   - 開発方針6項目を記載
+   - 判断優先度、リポジトリ構成、よくある確認項目を記載
+
+3. **最終確認**: ✅ 完了
+   - Git差分: blog-automationはコミット前状態（新規6ファイル）
+   - 認証情報: .gitignoreで除外済み、実際の値なし
+   - .gitkeep: articles/, scripts/, tests/ に追加
+   - Qiita変更: 7個を保持（新規変更なし）
+   - 開発記録: development-log.mdに対応内容を追記
+
+**テスト結果**
+- ✅ ファイル数・行数が正確
+- ✅ 認証情報が安全
+- ✅ 空ディレクトリが追跡可能
+- ✅ 既存プロジェクト（Qiita）が保護されている
+
+**次回の予定**
+- ユーザーの承認後、コミット・プッシュ実行
+
+---
+
 ### 2026-12-03: ちゃっぴーレビュー後の確認
 
 **実施内容**
@@ -86,9 +293,9 @@
 ちゃっぴーによるレビュー後、以下の確認項目を実施しました。
 
 1. **絶対パス確認**: ✅ 完了
-   - qiita-articles: /home/tomonobu/Work/spresense-workspace2/qiita-articles
-   - blog-automation (workspace2): /home/tomonobu/Work/spresense-workspace2/blog-automation
-   - blog-automation (Private): /home/tomonobu/Private/kyoumiari/blog-automation
+   - qiita-articles: ${HOME}/Work/spresense-workspace2/qiita-articles
+   - blog-automation (workspace2): ${HOME}/Work/spresense-workspace2/blog-automation
+   - blog-automation (Private): ${HOME}/Private/kyoumiari/blog-automation
    - 入れ子化なし、各リポジトリ独立
 
 2. **Git入れ子化チェック**: ✅ 完了
