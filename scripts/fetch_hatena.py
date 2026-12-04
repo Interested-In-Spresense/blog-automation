@@ -39,6 +39,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # 定数（環境変数から取得）
+HATENA_ID = os.getenv('HATENA_ID', '')
 HATENA_BLOG_ID = os.getenv('HATENA_BLOG_ID', 'spresense')
 HATENA_API_KEY = os.getenv('HATENA_API_KEY', '')
 DATA_DIR = Path(__file__).parent.parent / "data"
@@ -60,7 +61,8 @@ MAX_PAGES = 1000  # 無限ループ防止
 class HatenaFetcher:
     """はてなブログ AtomPub API から記事を取得するクラス"""
 
-    def __init__(self, blog_id: str = HATENA_BLOG_ID, api_key: str = HATENA_API_KEY):
+    def __init__(self, hatena_id: str = HATENA_ID, blog_id: str = HATENA_BLOG_ID, api_key: str = HATENA_API_KEY):
+        self.hatena_id = hatena_id
         self.blog_id = blog_id
         self.api_key = api_key
         self.articles = []
@@ -79,7 +81,7 @@ class HatenaFetcher:
         # Basic Auth 設定（API キー使用時）
         if self.api_key:
             auth_string = base64.b64encode(
-                f"{self.blog_id}:{self.api_key}".encode()
+                f"{self.hatena_id}:{self.api_key}".encode()
             ).decode('ascii')
             self.session.headers.update({
                 'Authorization': f'Basic {auth_string}',
@@ -200,8 +202,8 @@ class HatenaFetcher:
 
     def _build_api_url(self) -> str:
         """AtomPub API URL を構築"""
-        # https://blog.hatena.ne.jp/tomonobu/spresense.hatenablog.com/atom/entry
-        return f"https://blog.hatena.ne.jp/{self.blog_id}/{self.blog_id}.hatenablog.com/atom/entry"
+        # https://blog.hatena.ne.jp/{hatena_id}/{blog_id}.hatenablog.com/atom/entry
+        return f"https://blog.hatena.ne.jp/{self.hatena_id}/{self.blog_id}.hatenablog.com/atom/entry"
 
     def fetch_all(self) -> bool:
         """ページネーションで全記事を取得"""
@@ -311,6 +313,11 @@ def main():
         description='Fetch all articles from Hatena blog'
     )
     parser.add_argument(
+        '--hatena-id',
+        default=HATENA_ID,
+        help=f'Hatena ID (default: {HATENA_ID})'
+    )
+    parser.add_argument(
         '--blog-id',
         default=HATENA_BLOG_ID,
         help=f'Hatena blog ID (default: {HATENA_BLOG_ID})'
@@ -342,7 +349,7 @@ def main():
         logger.error("   Exiting due to authentication failure.")
         return 1
     
-    fetcher = HatenaFetcher(blog_id=args.blog_id, api_key=args.api_key)
+    fetcher = HatenaFetcher(hatena_id=args.hatena_id, blog_id=args.blog_id, api_key=args.api_key)
     success = fetcher.fetch_all()
     
     if success and fetcher.articles:

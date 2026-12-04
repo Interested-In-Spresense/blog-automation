@@ -244,6 +244,28 @@ class TestHatenaFetcher:
         assert 'blog.hatena.ne.jp' in url
         assert 'testblog' in url
         assert 'atom/entry' in url
+    
+    def test_build_api_url_with_hatena_id(self):
+        """hatena_id を指定した API URL の構築"""
+        fetcher = HatenaFetcher(hatena_id='tomonobu', blog_id='spresense', api_key='testkey')
+        url = fetcher._build_api_url()
+        
+        # Format: https://blog.hatena.ne.jp/{hatena_id}/{blog_id}.hatenablog.com/atom/entry
+        assert url == 'https://blog.hatena.ne.jp/tomonobu/spresense.hatenablog.com/atom/entry'
+    
+    def test_basic_auth_header(self):
+        """Basic 認証ヘッダの生成"""
+        import base64
+        fetcher = HatenaFetcher(hatena_id='tomonobu', blog_id='spresense', api_key='testkey')
+        
+        # Authorization ヘッダを確認
+        auth_header = fetcher.session.headers.get('Authorization', '')
+        assert auth_header.startswith('Basic ')
+        
+        # デコードして hatena_id:api_key の形式を確認
+        encoded = auth_header.replace('Basic ', '')
+        decoded = base64.b64decode(encoded).decode('ascii')
+        assert decoded == 'tomonobu:testkey'
 
     # --- Fetch with retry テスト ---
 
@@ -252,6 +274,7 @@ class TestHatenaFetcher:
         """正常な Fetch"""
         mock_response = Mock()
         mock_response.text = '<feed>Success</feed>'
+        mock_response.status_code = 200
         mock_response.raise_for_status = Mock()
         mock_get.return_value = mock_response
         
@@ -259,6 +282,20 @@ class TestHatenaFetcher:
         
         assert result == '<feed>Success</feed>'
         assert mock_get.call_count == 1
+
+    @patch('fetch_hatena.requests.Session.get')
+    def test_fetch_with_retry_401_auth_error(self, mock_get, fetcher):
+        """認証エラー（401）の処理"""
+        mock_response = Mock()
+        mock_response.status_code = 401
+        mock_get.return_value = mock_response
+        
+        result = fetcher.fetch_with_retry('https://example.com/test')
+        
+        assert result is None
+        assert fetcher.stats['auth_failed'] is True
+        assert len(fetcher.stats['errors']) == 1
+        assert 'Authentication failed' in fetcher.stats['errors'][0]
 
     @patch('fetch_hatena.requests.Session.get')
     @patch('fetch_hatena.time.sleep')

@@ -36,8 +36,6 @@ jobs:
           LOG_LEVEL: INFO
       
       - name: Fetch Hatena articles
-        id: fetch_hatena
-        continue-on-error: true
         run: |
           python scripts/fetch_hatena.py
         env:
@@ -45,16 +43,6 @@ jobs:
           HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
           HATENA_BLOG_ID: ${{ secrets.HATENA_BLOG_ID }}
           LOG_LEVEL: INFO
-      
-      - name: Handle Hatena fetch failure
-        if: steps.fetch_hatena.outcome == 'failure'
-        run: |
-          echo "⚠️ Hatena fetch failed. Checking for existing data..."
-          if [ ! -f data/hatena-articles.json ]; then
-            echo "❌ No cached Hatena data. Exiting."
-            exit 1
-          fi
-          echo "✅ Using cached Hatena data."
       
       - name: Compare articles
         run: |
@@ -113,7 +101,7 @@ jobs:
           EOF
       
       - name: Upload comparison results
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: blog-comparison-results
@@ -123,7 +111,7 @@ jobs:
           retention-days: 7
       
       - name: Upload Livedoor data
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: livedoor-articles
@@ -131,7 +119,7 @@ jobs:
           retention-days: 7
       
       - name: Upload Hatena public articles
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: hatena-articles-public

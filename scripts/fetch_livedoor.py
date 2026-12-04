@@ -303,10 +303,11 @@ class LivedoorFetcher:
         logger.info("=" * 60)
         logger.info("Fetch Summary")
         logger.info("=" * 60)
-        logger.info(f"Total articles fetched: {self.stats['total_fetched']}")
-        logger.info(f"  - From RSS: {self.stats['rss_fetched']}")
-        logger.info(f"  - From Sitemap: {self.stats['sitemap_fetched']}")
-        logger.info(f"Duplicate URLs detected: {self.stats['duplicate_urls']}")
+        logger.info(f"RSS articles: {self.stats['rss_fetched']}")
+        logger.info(f"Sitemap articles (before dedup): {self.stats['sitemap_fetched']}")
+        logger.info(f"Duplicate URLs: {self.stats['duplicate_urls']}")
+        logger.info(f"Unique articles (after dedup): {self.stats['total_fetched']}")
+        logger.info(f"Saved to JSON: {len(self.articles)} articles")
         
         if self.stats['by_month']:
             logger.info("Articles by month:")
