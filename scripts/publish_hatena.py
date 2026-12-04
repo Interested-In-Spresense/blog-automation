@@ -27,6 +27,7 @@ from xml.sax.saxutils import escape
 try:
     import yaml
     import requests
+    from duplicate_check import check_duplicate_before_publish
 except ImportError as e:
     print(f"Error: Required package not found. {e}")
     print("Install dependencies with: pip install -r requirements.txt")
@@ -171,23 +172,24 @@ class HatenaAPIClient:
         logger.info(f"記事を投稿します: {metadata.title}")
         logger.info(f"モード: {mode}")
         
-        # 二重投稿チェック
-        existing = self._is_already_published(metadata.title, metadata.content)
-        if existing:
-            msg = f"この記事は既に投稿されています: {existing.get('url', 'Unknown URL')}"
-            logger.warning(msg)
-            return False, msg, existing.get('url', ''), None
-        
-        # dry-run の場合は検証のみ
+        # dry-run の場合は検証のみ（重複チェックなし）
         if mode == 'dry-run' or self.dry_run:
             logger.info("★ dry-run モードです。ブログへの書き込みは行いません。")
             return True, "dry-run: 検証成功", "", None
         
-        # dry-run 以外の場合
+        # draft/publish の場合は重複チェック実施
         if mode in ['draft', 'publish']:
+            logger.info("重複チェック中...")
+            should_proceed, error_msg = check_duplicate_before_publish(metadata.title, metadata.content)
+            if not should_proceed:
+                logger.error(error_msg)
+                return False, error_msg, "", None
+            
+            logger.info("✅ 重複チェック完了。投稿を続行します。")
+            
             metadata.draft = (mode == 'draft')
             
-            # 接続確認
+            # 接続確認（GET）
             success, msg = self._verify_connection()
             if not success:
                 return False, f"接続確認失敗: {msg}", "", None
@@ -196,7 +198,7 @@ class HatenaAPIClient:
             atom_xml = self._build_atom_xml(metadata)
             logger.debug(f"生成されたXML:\n{atom_xml}")
             
-            # API呼び出し
+            # API呼び出し（POST）
             success, message, url, entry_id = self._post_entry(atom_xml)
             if success:
                 # entry_id と published_url を metadata に設定

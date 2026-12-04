@@ -2,7 +2,9 @@
 title: "【第1回】ちゃっぴーと一緒にブログ運営を自動化してみる ～新旧ブログの記事を全件比較～"
 categories:
   - ブログ運営自動化
-draft: true
+draft: false
+entry_id: "2026/12/04/232701"
+published_url: "https://spresense.hatenablog.com/entry/2026/12/04/232701"
 ---
 
 前回は、ChatGPT（以下、ちゃっぴー）と一緒にブログ運営を自動化するためのプロジェクトを立ち上げました。

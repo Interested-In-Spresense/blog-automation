@@ -310,6 +310,7 @@ class HatenaAPIClient:
         # 既存記事を取得
         success, msg, existing_metadata, existing_xml = self._get_entry(metadata.entry_id)
         if not success:
+            logger.error(f"❌ 対象記事が見つかりません。新規投稿へ切り替えることはできません。異常終了します。")
             return False, f"既存記事の取得失敗: {msg}"
         
         # 記事を確認
