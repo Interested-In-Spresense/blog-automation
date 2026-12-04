@@ -153,7 +153,7 @@ blog-automation/
 
 次回は、
 
-**【第1回】livedoorブログとはてなブログの記事を全件比較してみる**
+[**【第1回】livedoorブログとはてなブログの記事を全件比較してみる**](https://spresense.hatenablog.com/entry/2026/12/04/232701)
 
 です。
 
@@ -164,3 +164,10 @@ blog-automation/
 まずは現状を把握するところから始めていきます。
 
 ちゃっぴーとCopilot、次回もよろしく！
+
+---
+
+**シリーズ記事**
+
+- [◀ 予告編：ちゃっぴーと一緒にブログ運営を自動化してみる](https://spresense.hatenablog.com/entry/2026/12/02/093929)
+- [第1回：新旧ブログの記事を全件比較 ▶](https://spresense.hatenablog.com/entry/2026/12/04/232701)
