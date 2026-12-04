@@ -337,6 +337,11 @@ def main():
     hatena_api_key = os.getenv('HATENA_API_KEY')
     hatena_blog_id = os.getenv('HATENA_BLOG_ID', 'spresense.hatenablog.com')
     
+    # セキュリティ: API キーの実値はログに出力しない
+    logger.info(f"HATENA_ID: {'***' if hatena_id else 'NOT SET'}")
+    logger.info(f"HATENA_API_KEY: {'***' if hatena_api_key else 'NOT SET'} (len={len(hatena_api_key or '')})")
+    logger.info(f"HATENA_BLOG_ID: {hatena_blog_id!r}")
+    
     if not hatena_id or not hatena_api_key:
         logger.error("環境変数 HATENA_ID, HATENA_API_KEY が設定されていません")
         sys.exit(1)

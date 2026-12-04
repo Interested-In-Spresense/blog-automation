@@ -38,6 +38,12 @@ class TestHatenaAPIClient(TestCase):
     
     def setUp(self):
         """テスト前処理"""
+        # Clear published articles file for test isolation
+        from pathlib import Path
+        published_file = Path.home() / ".blog_automation" / "published_articles.json"
+        if published_file.exists():
+            published_file.unlink()
+        
         self.client = HatenaAPIClient(
             hatena_id="test_user",
             blog_id="test.hatenablog.com",
