@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent / 'scripts'))
 
 from fetch_hatena import HatenaFetcher
+from publish_hatena import HatenaAPIClient
 
 
 class TestHatenaFetcher:
@@ -246,12 +247,13 @@ class TestHatenaFetcher:
         assert 'atom/entry' in url
     
     def test_build_api_url_with_hatena_id(self):
-        """hatena_id を指定した API URL の構築"""
-        fetcher = HatenaFetcher(hatena_id='tomonobu', blog_id='spresense', api_key='testkey')
+        """hatena_id を指定した API URL の構築（blog_id がドメイン名を含む場合）"""
+        fetcher = HatenaFetcher(hatena_id='spresense', blog_id='spresense.hatenablog.com', api_key='testkey')
         url = fetcher._build_api_url()
         
-        # Format: https://blog.hatena.ne.jp/{hatena_id}/{blog_id}.hatenablog.com/atom/entry
-        assert url == 'https://blog.hatena.ne.jp/tomonobu/spresense.hatenablog.com/atom/entry'
+        # Format: https://blog.hatena.ne.jp/{hatena_id}/{blog_id}/atom/entry
+        # Note: blog_id already includes domain, so no .hatenablog.com suffix
+        assert url == 'https://blog.hatena.ne.jp/spresense/spresense.hatenablog.com/atom/entry'
     
     def test_basic_auth_header(self):
         """Basic 認証ヘッダの生成"""
@@ -309,6 +311,34 @@ class TestHatenaFetcher:
         assert result is None
         assert mock_get.call_count == 2
         assert len(fetcher.stats['errors']) == 1
+
+
+class TestHatenaURLConsistency:
+    """投稿スクリプトとの API URL 一致テスト"""
+
+    def test_fetch_and_publish_api_url_match(self):
+        """fetch_hatena と publish_hatena で同じ API URL が生成されることを確認"""
+        # 実際の Secrets 値を模擬
+        hatena_id = 'spresense'
+        blog_id = 'spresense.hatenablog.com'
+        api_key = 'testkey'
+        
+        # Fetcher のエンドポイント
+        fetcher = HatenaFetcher(hatena_id=hatena_id, blog_id=blog_id, api_key=api_key)
+        fetch_url = fetcher._build_api_url()
+        
+        # Publisher のエンドポイント
+        publisher = HatenaAPIClient(hatena_id=hatena_id, blog_id=blog_id, api_key=api_key)
+        publish_url = publisher._get_connection_url()
+        
+        # 両方が同じ URL を生成することを確認
+        assert fetch_url == publish_url, \
+            f"URL mismatch: fetch={fetch_url}, publish={publish_url}"
+        
+        # 正しいフォーマットを確認
+        expected_url = f'https://blog.hatena.ne.jp/{hatena_id}/{blog_id}/atom/entry'
+        assert fetch_url == expected_url
+        assert publish_url == expected_url
 
 
 class TestHatenaFetcherIntegration:

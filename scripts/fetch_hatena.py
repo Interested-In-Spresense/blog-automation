@@ -202,8 +202,9 @@ class HatenaFetcher:
 
     def _build_api_url(self) -> str:
         """AtomPub API URL を構築"""
-        # https://blog.hatena.ne.jp/{hatena_id}/{blog_id}.hatenablog.com/atom/entry
-        return f"https://blog.hatena.ne.jp/{self.hatena_id}/{self.blog_id}.hatenablog.com/atom/entry"
+        # https://blog.hatena.ne.jp/{hatena_id}/{blog_id}/atom/entry
+        # Note: blog_id already includes domain (e.g., spresense.hatenablog.com)
+        return f"https://blog.hatena.ne.jp/{self.hatena_id}/{self.blog_id}/atom/entry"
 
     def fetch_all(self) -> bool:
         """ページネーションで全記事を取得"""
