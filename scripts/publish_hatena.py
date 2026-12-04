@@ -47,6 +47,8 @@ class ArticleMetadata:
     categories: list = None
     draft: bool = True
     content: str = ""
+    entry_id: Optional[str] = None
+    published_url: Optional[str] = None
 
 
 class HatenaAPIClient:
@@ -147,7 +149,7 @@ class HatenaAPIClient:
         
         return ET.tostring(root, encoding='unicode')
     
-    def publish(self, file_path: Path, mode: str = 'draft') -> Tuple[bool, str, str]:
+    def publish(self, file_path: Path, mode: str = 'draft') -> Tuple[bool, str, str, Optional[ArticleMetadata]]:
         """
         記事を投稿
 
@@ -156,15 +158,15 @@ class HatenaAPIClient:
             mode: 'dry-run' | 'draft' | 'publish'
 
         Returns:
-            (success, message, article_url)
+            (success, message, article_url, updated_metadata)
         """
         if not file_path.exists():
-            return False, f"ファイルが見つかりません: {file_path}", ""
+            return False, f"ファイルが見つかりません: {file_path}", "", None
         
         # Front Matterの解析
         metadata = self._parse_markdown_file(file_path)
         if not metadata:
-            return False, "Front Matterの解析に失敗しました", ""
+            return False, "Front Matterの解析に失敗しました", "", None
         
         logger.info(f"記事を投稿します: {metadata.title}")
         logger.info(f"モード: {mode}")
@@ -174,12 +176,12 @@ class HatenaAPIClient:
         if existing:
             msg = f"この記事は既に投稿されています: {existing.get('url', 'Unknown URL')}"
             logger.warning(msg)
-            return False, msg, existing.get('url', '')
+            return False, msg, existing.get('url', ''), None
         
         # dry-run の場合は検証のみ
         if mode == 'dry-run' or self.dry_run:
             logger.info("★ dry-run モードです。ブログへの書き込みは行いません。")
-            return True, "dry-run: 検証成功", ""
+            return True, "dry-run: 検証成功", "", None
         
         # dry-run 以外の場合
         if mode in ['draft', 'publish']:
@@ -188,22 +190,26 @@ class HatenaAPIClient:
             # 接続確認
             success, msg = self._verify_connection()
             if not success:
-                return False, f"接続確認失敗: {msg}", ""
+                return False, f"接続確認失敗: {msg}", "", None
             
             # Atom XML生成
             atom_xml = self._build_atom_xml(metadata)
             logger.debug(f"生成されたXML:\n{atom_xml}")
             
             # API呼び出し
-            success, message, url = self._post_entry(atom_xml)
+            success, message, url, entry_id = self._post_entry(atom_xml)
             if success:
+                # entry_id と published_url を metadata に設定
+                metadata.entry_id = entry_id
+                metadata.published_url = url
+                
                 self._record_published_article(metadata.title, metadata.content, 
-                                              self._extract_entry_id(url), url)
-                return True, message, url
+                                              entry_id or self._extract_entry_id(url), url)
+                return True, message, url, metadata
             else:
-                return False, message, ""
+                return False, message, "", None
         
-        return False, f"不正なモード: {mode}", ""
+        return False, f"不正なモード: {mode}", "", None
     
     def _verify_connection(self) -> Tuple[bool, str]:
         """AtomPub APIへの接続確認（GETリクエスト）"""
@@ -225,8 +231,12 @@ class HatenaAPIClient:
         except requests.exceptions.RequestException as e:
             return False, f"ネットワークエラー: {str(e)}"
     
-    def _post_entry(self, atom_xml: str) -> Tuple[bool, str, str]:
-        """記事をAtomPub APIで投稿"""
+    def _post_entry(self, atom_xml: str) -> Tuple[bool, str, str, Optional[str]]:
+        """記事をAtomPub APIで投稿
+        
+        Returns:
+            (success, message, article_url, entry_id)
+        """
         try:
             url = self._get_connection_url()
             headers = {
@@ -242,29 +252,46 @@ class HatenaAPIClient:
             )
             
             if response.status_code in [200, 201]:
-                # レスポンス XML から entry_id を抽出
+                # レスポンス XML から entry_id と published_url を抽出
                 try:
                     root = ET.fromstring(response.text)
                     # Atom 名前空間
                     ns = {'atom': 'http://www.w3.org/2005/Atom'}
-                    id_elem = root.find('atom:id', ns)
-                    if id_elem is not None:
-                        entry_url = id_elem.text
-                        logger.info(f"記事投稿成功: {entry_url}")
-                        return True, "投稿成功", entry_url
+                    
+                    # entry_id: rel="edit" リンクから取得
+                    entry_id = None
+                    published_url = None
+                    
+                    for link in root.findall('atom:link', ns):
+                        rel = link.get('rel')
+                        href = link.get('href')
+                        if rel == 'edit' and href:
+                            # https://blog.hatena.ne.jp/hatena_id/blog.hatenablog.com/atom/entry/12345
+                            # から 12345 を抽出
+                            entry_id = href.rstrip('/').split('/')[-1]
+                        elif rel == 'alternate' and href:
+                            published_url = href
+                    
+                    if entry_id and published_url:
+                        logger.info(f"記事投稿成功: entry_id={entry_id}")
+                        logger.info(f"公開URL: {published_url}")
+                        return True, "投稿成功", published_url, entry_id
+                    elif published_url:
+                        logger.info(f"記事投稿成功: {published_url}")
+                        return True, "投稿成功", published_url, None
                 except Exception as e:
                     logger.warning(f"レスポンス解析エラー: {e}")
                 
                 # URLが取得できなかった場合
-                return True, "投稿成功（URL確認不可）", ""
+                return True, "投稿成功（URL確認不可）", "", None
             elif response.status_code == 401:
-                return False, "認証に失敗しました", ""
+                return False, "認証に失敗しました", "", None
             elif response.status_code == 400:
-                return False, f"リクエスト形式エラー: {response.text}", ""
+                return False, f"リクエスト形式エラー: {response.text}", "", None
             else:
-                return False, f"HTTPエラー {response.status_code}: {response.text}", ""
+                return False, f"HTTPエラー {response.status_code}: {response.text}", "", None
         except requests.exceptions.RequestException as e:
-            return False, f"ネットワークエラー: {str(e)}", ""
+            return False, f"ネットワークエラー: {str(e)}", "", None
     
     def _extract_entry_id(self, url: str) -> str:
         """URLからentry IDを抽出"""
@@ -300,7 +327,9 @@ class HatenaAPIClient:
                 title=front_matter.get('title', 'Untitled'),
                 categories=front_matter.get('categories', []),
                 draft=front_matter.get('draft', True),
-                content=body
+                content=body,
+                entry_id=front_matter.get('entry_id'),
+                published_url=front_matter.get('published_url')
             )
             
             return metadata
@@ -352,11 +381,66 @@ def main():
     
     # 投稿実行
     file_path = Path(args.file)
-    success, message, url = client.publish(file_path, mode=args.mode)
+    success, message, url, metadata = client.publish(file_path, mode=args.mode)
     
     logger.info(message)
     if url:
         logger.info(f"記事URL: {url}")
+    
+    # JSON 出力（CI/CD 用）
+    output = {
+        "success": success,
+        "message": message,
+        "url": url,
+        "entry_id": metadata.entry_id if metadata else None,
+        "published_url": metadata.published_url if metadata else None
+    }
+    print(json.dumps(output, ensure_ascii=False, indent=2))
+    
+    # メタデータをファイルに保存（Artifacts用）
+    if success and metadata and args.mode in ['draft', 'publish']:
+        try:
+            artifacts_dir = Path.home() / ".blog_automation" / "artifacts"
+            artifacts_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Markdown形式でメタデータを保存
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            metadata_file = artifacts_dir / f"article_metadata_{timestamp}.md"
+            
+            with open(metadata_file, 'w', encoding='utf-8') as f:
+                f.write("# 記事投稿メタデータ\n\n")
+                f.write(f"- **タイトル**: {metadata.title}\n")
+                f.write(f"- **投稿日時**: {timestamp}\n")
+                if metadata.entry_id:
+                    f.write(f"- **entry_id**: {metadata.entry_id}\n")
+                if metadata.published_url:
+                    f.write(f"- **published_url**: {metadata.published_url}\n")
+                f.write(f"- **下書き**: {metadata.draft}\n")
+                if metadata.categories:
+                    f.write(f"- **カテゴリ**: {', '.join(metadata.categories)}\n")
+            
+            logger.info(f"メタデータを保存: {metadata_file}")
+            
+            # 公開記事の場合のみMarkdownファイルを保存（下書き記事の本文は公開Artifactsに含めない）
+            if not metadata.draft and metadata.entry_id and metadata.published_url:
+                article_md_file = artifacts_dir / f"article_with_frontmatter_{timestamp}.md"
+                with open(article_md_file, 'w', encoding='utf-8') as f:
+                    # YAML Front Matter
+                    f.write("---\n")
+                    f.write(f"title: {metadata.title!r}\n")
+                    if metadata.categories:
+                        categories_str = "[" + ", ".join(f'"{c}"' for c in metadata.categories) + "]"
+                        f.write(f"categories: {categories_str}\n")
+                    f.write(f"draft: {str(metadata.draft).lower()}\n")
+                    f.write(f"entry_id: {metadata.entry_id!r}\n")
+                    f.write(f"published_url: {metadata.published_url!r}\n")
+                    f.write("---\n\n")
+                    # 本文
+                    f.write(metadata.content)
+                
+                logger.info(f"投稿後Markdownを保存: {article_md_file}")
+        except Exception as e:
+            logger.warning(f"メタデータの保存に失敗: {e}")
     
     sys.exit(0 if success else 1)
 

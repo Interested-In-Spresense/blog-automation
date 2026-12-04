@@ -7,22 +7,25 @@ on:
         description: 'Markdownファイル（articles/配下、拡張子なし）'
         required: true
         type: string
-      mode:
-        description: '実行モード'
+      operation:
+        description: '実行操作'
         required: true
         type: choice
         options:
           - dry-run
           - draft
           - publish
+          - update-dry-run
+          - update
         default: dry-run
 
 permissions:
   contents: read
 
 jobs:
-  publish:
+  publish_or_update:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     
     steps:
       - name: Checkout repository
@@ -49,7 +52,7 @@ jobs:
           echo "FILE=$FILE" >> $GITHUB_ENV
       
       - name: Publish article (dry-run)
-        if: github.event.inputs.mode == 'dry-run'
+        if: github.event.inputs.operation == 'dry-run'
         env:
           HATENA_ID: ${{ secrets.HATENA_ID }}
           HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
@@ -58,7 +61,7 @@ jobs:
           python scripts/publish_hatena.py "${{ env.FILE }}" --mode dry-run
       
       - name: Publish article (draft)
-        if: github.event.inputs.mode == 'draft'
+        if: github.event.inputs.operation == 'draft'
         env:
           HATENA_ID: ${{ secrets.HATENA_ID }}
           HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
@@ -66,17 +69,8 @@ jobs:
         run: |
           python scripts/publish_hatena.py "${{ env.FILE }}" --mode draft
       
-      - name: Debug Secrets (publish)
-        if: github.event.inputs.mode == 'publish'
-        env:
-          HATENA_ID: ${{ secrets.HATENA_ID }}
-          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
-        run: |
-          echo "HATENA_ID length: ${#HATENA_ID}"
-          echo "HATENA_API_KEY length: ${#HATENA_API_KEY}"
-      
       - name: Publish article (publish)
-        if: github.event.inputs.mode == 'publish'
+        if: github.event.inputs.operation == 'publish'
         env:
           HATENA_ID: ${{ secrets.HATENA_ID }}
           HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
@@ -84,11 +78,87 @@ jobs:
         run: |
           python scripts/publish_hatena.py "${{ env.FILE }}" --mode publish
       
+      - name: Fetch existing entry ID (update-dry-run)
+        if: github.event.inputs.operation == 'update-dry-run'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          # 記事のFront Matterから published_url を取得
+          PUBLISHED_URL=$(grep -A 1 "^published_url:" "${{ env.FILE }}" | tail -1 | tr -d ' ')
+          
+          if [ -z "$PUBLISHED_URL" ]; then
+            echo "published_url が設定されていません。--mode update で既存記事を更新する場合は、published_url を設定してください。"
+            exit 1
+          fi
+          
+          echo "published_url: $PUBLISHED_URL"
+          
+          # published_url が設定されていれば fetch_entry_ids.py で entry_id を取得
+          python scripts/fetch_entry_ids.py "${{ env.FILE }}" "$PUBLISHED_URL" || exit 1
+      
+      - name: Update article (update-dry-run)
+        if: github.event.inputs.operation == 'update-dry-run'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          python scripts/update_hatena.py "${{ env.FILE }}" --mode update-dry-run
+      
+      - name: Fetch existing entry ID (update)
+        if: github.event.inputs.operation == 'update'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          # 記事のFront Matterから published_url を取得
+          PUBLISHED_URL=$(grep -A 1 "^published_url:" "${{ env.FILE }}" | tail -1 | tr -d ' ')
+          
+          if [ -z "$PUBLISHED_URL" ]; then
+            echo "published_url が設定されていません。--mode update で既存記事を更新する場合は、published_url を設定してください。"
+            exit 1
+          fi
+          
+          echo "published_url: $PUBLISHED_URL"
+          
+          # published_url が設定されていれば fetch_entry_ids.py で entry_id を取得
+          python scripts/fetch_entry_ids.py "${{ env.FILE }}" "$PUBLISHED_URL" || exit 1
+      
+      - name: Update article (update)
+        if: github.event.inputs.operation == 'update'
+        env:
+          HATENA_ID: ${{ secrets.HATENA_ID }}
+          HATENA_API_KEY: ${{ secrets.HATENA_API_KEY }}
+          HATENA_BLOG_ID: spresense.hatenablog.com
+        run: |
+          python scripts/update_hatena.py "${{ env.FILE }}" --mode update
+      
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: publish-logs
+          name: publish-logs-${{ github.run_id }}
           path: |
             logs/
           retention-days: 30
+      
+      - name: Upload backups
+        if: always() && (github.event.inputs.operation == 'update-dry-run' || github.event.inputs.operation == 'update')
+        uses: actions/upload-artifact@v4
+        with:
+          name: article-backups-${{ github.run_id }}
+          path: |
+            ~/.blog_automation/backups/
+          retention-days: 7
+      
+      - name: Upload metadata
+        if: always() && (github.event.inputs.operation == 'draft' || github.event.inputs.operation == 'publish' || github.event.inputs.operation == 'update-dry-run' || github.event.inputs.operation == 'update')
+        uses: actions/upload-artifact@v4
+        with:
+          name: article-metadata-${{ github.run_id }}
+          path: |
+            ~/.blog_automation/artifacts/
+          retention-days: 7
