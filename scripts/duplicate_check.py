@@ -13,12 +13,13 @@ import os
 import sys
 import logging
 import requests
+import base64
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 from datetime import datetime
 import xml.etree.ElementTree as ET
 from difflib import SequenceMatcher
-import base64
+import time
 
 # ロギング設定
 logging.basicConfig(
@@ -26,6 +27,18 @@ logging.basicConfig(
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+# XML ネームスペース
+NAMESPACES = {
+    'atom': 'http://www.w3.org/2005/Atom',
+    'app': 'http://www.w3.org/2007/app',
+}
+
+# 再試行設定
+MAX_RETRIES = 3
+RETRY_DELAY = 1
+TIMEOUT = 10
+MAX_PAGES = 1000
 
 
 class DuplicateChecker:
@@ -43,13 +56,15 @@ class DuplicateChecker:
         self.blog_id = blog_id
         self.api_key = api_key
         self.session = requests.Session()
+        self.seen_urls = set()
         
         # Basic認証
         auth_string = base64.b64encode(
             f"{hatena_id}:{api_key}".encode('utf-8')
         ).decode('ascii')
         self.session.headers.update({
-            'Authorization': f'Basic {auth_string}'
+            'Authorization': f'Basic {auth_string}',
+            'User-Agent': 'Mozilla/5.0 (compatible; Spresense Blog Automation)',
         })
     
     def check_duplicate(self, title: str, content: str, entry_id: Optional[str] = None) -> Tuple[bool, Optional[Dict]]:
@@ -67,9 +82,13 @@ class DuplicateChecker:
         
         # 全記事を取得
         articles, success = self._fetch_all_articles()
-        if not success or not articles:
+        if not success:
             logger.error("❌ 記事の取得に失敗しました。投稿を中止します。")
             return True, None  # 取得失敗 = 投稿禁止
+        
+        if not articles:
+            logger.error("❌ 記事が0件です。APIから記事を取得できませんでした。投稿を中止します。")
+            return True, None  # 0件 = 取得失敗と判定
         
         logger.info(f"✅ {len(articles)}件の記事を取得しました")
         
@@ -80,14 +99,14 @@ class DuplicateChecker:
                 continue
             
             # 記事ID一致
-            if article.get('entry_id') == entry_id:
+            if article.get('entry_id') and article.get('entry_id') == entry_id:
                 return True, {
                     'reason': '同一entry_id',
                     'article': article
                 }
             
             # 公開URL一致
-            if article.get('url') and article['url'] == entry_id:
+            if article.get('url') and entry_id and article['url'] == entry_id:
                 return True, {
                     'reason': '公開URL一致',
                     'article': article
@@ -158,40 +177,42 @@ class DuplicateChecker:
         return duplicates
     
     def _fetch_all_articles(self) -> Tuple[List[Dict], bool]:
-        """全記事をページネーション対応で取得
+        """全記事をページネーション対応で取得（link rel="next" 対応）
         
         Returns:
             (articles, success)
         """
         articles = []
         url = self._get_collection_url()
-        page = 1
+        page = 0
+        seen_pages = set()
         
         try:
-            while True:
+            while url and page < MAX_PAGES:
+                page += 1
                 logger.info(f"ページ {page} を取得中...")
                 
-                response = self.session.get(
-                    url,
-                    params={'page': page},
-                    timeout=10
-                )
+                # 無限ループ防止
+                if url in seen_pages:
+                    logger.warning(f"⚠️ 無限ループを検出しました")
+                    break
+                seen_pages.add(url)
                 
-                if response.status_code != 200:
-                    logger.error(f"❌ HTTPエラー: {response.status_code}")
+                # API呼び出し（再試行付き）
+                content = self._fetch_with_retry(url)
+                if content is None:
+                    logger.error(f"❌ ページ {page} の取得に失敗しました")
                     return articles, False
                 
                 # Atomフィードをパース
                 try:
-                    root = ET.fromstring(response.content)
+                    root = ET.fromstring(content)
                 except ET.ParseError as e:
                     logger.error(f"❌ XMLパース失敗: {e}")
                     return articles, False
                 
                 # エントリを抽出
-                entries = root.findall(
-                    './/{http://www.w3.org/2005/Atom}entry'
-                )
+                entries = root.findall('.//atom:entry', NAMESPACES)
                 
                 if not entries:
                     logger.info(f"ページ {page}: エントリなし（取得完了）")
@@ -204,7 +225,20 @@ class DuplicateChecker:
                     if article:
                         articles.append(article)
                 
-                page += 1
+                # 次ページのURLを取得（link rel="next"）
+                url = None
+                for link in root.findall('.//atom:link', NAMESPACES):
+                    if link.get('rel') == 'next':
+                        url = link.get('href')
+                        break
+                
+                # レート制限対策
+                if url:
+                    time.sleep(0.5)
+            
+            if page >= MAX_PAGES:
+                logger.error(f"❌ 最大ページ数({MAX_PAGES})に達しました")
+                return articles, False
             
             logger.info(f"✅ 全記事取得完了: {len(articles)}件")
             return articles, True
@@ -213,51 +247,70 @@ class DuplicateChecker:
             logger.error(f"❌ ネットワークエラー: {e}")
             return articles, False
     
+    def _fetch_with_retry(self, url: str, max_retries: int = MAX_RETRIES) -> Optional[str]:
+        """URL から内容を取得（再試行付き）"""
+        for attempt in range(max_retries):
+            try:
+                response = self.session.get(url, timeout=TIMEOUT)
+                
+                # 認証エラーを判定
+                if response.status_code == 401:
+                    logger.error("❌ 認証エラー: APIキーが無効です")
+                    return None
+                
+                if response.status_code != 200:
+                    logger.warning(f"⚠️ HTTPエラー: {response.status_code}")
+                    if attempt < max_retries - 1:
+                        time.sleep(RETRY_DELAY)
+                    continue
+                
+                return response.text
+            except requests.exceptions.RequestException as e:
+                logger.warning(f"⚠️ ネットワークエラー: {e}")
+                if attempt < max_retries - 1:
+                    time.sleep(RETRY_DELAY)
+        
+        logger.error(f"❌ {max_retries}回の再試行後も取得に失敗しました")
+        return None
+    
     def _parse_entry(self, entry: ET.Element) -> Optional[Dict]:
         """Atomエントリをパース
         
         Returns:
             記事メタデータ
         """
-        ns = {
-            'atom': 'http://www.w3.org/2005/Atom',
-            'app': 'http://www.w3.org/2007/app'
-        }
-        
         try:
             # タイトル
-            title_elem = entry.find('atom:title', ns)
-            title = title_elem.text if title_elem is not None else ''
+            title_elem = entry.findtext('atom:title', '', NAMESPACES)
+            title = title_elem.strip() if title_elem else ''
             
             # 本文
-            content_elem = entry.find('atom:content', ns)
-            content = content_elem.text if content_elem is not None else ''
+            content_elem = entry.findtext('atom:content', '', NAMESPACES)
+            content = content_elem if content_elem else ''
             
             # 公開日時
-            published_elem = entry.find('atom:published', ns)
-            published = published_elem.text if published_elem is not None else ''
+            published = entry.findtext('atom:published', '', NAMESPACES)
             
             # 公開URL（rel="alternate"）
             url = None
-            for link in entry.findall('atom:link', ns):
+            for link in entry.findall('atom:link', NAMESPACES):
                 if link.get('rel') == 'alternate':
                     url = link.get('href')
                     break
             
-            # 記事ID（rel="edit"のhref）
+            # 記事ID（rel="edit"のhref から抽出）
             entry_id = None
-            for link in entry.findall('atom:link', ns):
+            for link in entry.findall('atom:link', NAMESPACES):
                 if link.get('rel') == 'edit':
                     edit_url = link.get('href')
-                    # URLから記事IDを抽出
                     if edit_url:
                         parts = edit_url.split('/')
                         entry_id = parts[-1] if parts else None
                     break
             
             # 下書きフラグ
-            draft_elem = entry.find('app:control/app:draft', ns)
-            draft = draft_elem.text == 'yes' if draft_elem is not None else False
+            draft_elem = entry.findtext('.//app:control/app:draft', '', NAMESPACES)
+            draft = draft_elem.lower() == 'yes' if draft_elem else False
             
             return {
                 'title': title,
@@ -344,3 +397,4 @@ if __name__ == '__main__':
     
     logger.info("✅ 重複チェック完了。投稿可能です。")
     sys.exit(0)
+

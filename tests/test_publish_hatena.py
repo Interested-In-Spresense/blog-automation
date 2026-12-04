@@ -412,6 +412,165 @@ dry-run 本文です。
         self.assertIn('_post_entry', source)
 
 
+class TestDuplicateCheckPagenation(TestCase):
+    """duplicate_check.py のページネーション対応テスト"""
+    
+    def test_pagination_with_link_next(self):
+        """link rel="next" でのページネーション処理"""
+        from duplicate_check import DuplicateChecker
+        
+        # モック Atomフィードを作成（複数ページ対応）
+        feed_page1 = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>記事1</title>
+    <content>本文1</content>
+    <published>2026-12-01T00:00:00Z</published>
+    <id>urn:uuid:12345</id>
+    <link rel="alternate" href="https://example.hatenablog.com/entry/1"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/123"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+  <link rel="next" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry?page=2"/>
+</feed>'''
+        
+        feed_page2 = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>記事2</title>
+    <content>本文2</content>
+    <published>2026-12-02T00:00:00Z</published>
+    <id>urn:uuid:12346</id>
+    <link rel="alternate" href="https://example.hatenablog.com/entry/2"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/124"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            # ページネーション対応のモック
+            response1 = mock.Mock()
+            response1.status_code = 200
+            response1.text = feed_page1
+            
+            response2 = mock.Mock()
+            response2.status_code = 200
+            response2.text = feed_page2
+            
+            mock_get.side_effect = [response1, response2]
+            
+            checker = DuplicateChecker('user', 'blog.hatenablog.com', 'key')
+            articles, success = checker._fetch_all_articles()
+            
+            # 両ページから記事を取得できることを確認
+            self.assertTrue(success)
+            self.assertEqual(len(articles), 2)
+            self.assertEqual(articles[0]['title'], '記事1')
+            self.assertEqual(articles[1]['title'], '記事2')
+    
+    def test_zero_articles_treated_as_failure(self):
+        """0件の記事取得は失敗として扱う"""
+        from duplicate_check import DuplicateChecker
+        
+        empty_feed = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = empty_feed
+            mock_get.return_value = response
+            
+            checker = DuplicateChecker('user', 'blog.hatenablog.com', 'key')
+            is_duplicate, candidate = checker.check_duplicate('新規記事', '本文です')
+            
+            # 0件取得は重複として判定（投稿中止）
+            self.assertTrue(is_duplicate)
+            self.assertIsNone(candidate)
+    
+    def test_xml_namespace_parsing(self):
+        """XMLネームスペース対応でのパース"""
+        from duplicate_check import DuplicateChecker
+        
+        feed_with_namespace = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>テスト記事</title>
+    <content>テスト本文</content>
+    <published>2026-12-01T00:00:00Z</published>
+    <id>urn:uuid:12345</id>
+    <link rel="alternate" href="https://example.hatenablog.com/entry/test"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/999"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = feed_with_namespace
+            mock_get.return_value = response
+            
+            checker = DuplicateChecker('user', 'blog.hatenablog.com', 'key')
+            articles, success = checker._fetch_all_articles()
+            
+            # ネームスペース付きのXMLが正しくパースできることを確認
+            self.assertTrue(success)
+            self.assertEqual(len(articles), 1)
+            self.assertEqual(articles[0]['title'], 'テスト記事')
+            self.assertEqual(articles[0]['entry_id'], '999')
+    
+    def test_http_error_handling(self):
+        """HTTP通信成功後のXML解析失敗"""
+        from duplicate_check import DuplicateChecker
+        
+        invalid_xml = "This is not XML"
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = invalid_xml
+            mock_get.return_value = response
+            
+            checker = DuplicateChecker('user', 'blog.hatenablog.com', 'key')
+            is_duplicate, candidate = checker.check_duplicate('新規記事', '本文です')
+            
+            # XML解析失敗は重複として判定（投稿中止）
+            self.assertTrue(is_duplicate)
+            self.assertIsNone(candidate)
+    
+    def test_non_duplicate_article_can_be_published(self):
+        """重複のない新規記事は投稿可能と判定"""
+        from duplicate_check import DuplicateChecker
+        
+        feed = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>既存記事</title>
+    <content>既存の本文</content>
+    <published>2026-12-01T00:00:00Z</published>
+    <id>urn:uuid:12345</id>
+    <link rel="alternate" href="https://example.hatenablog.com/entry/existing"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/123"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = feed
+            mock_get.return_value = response
+            
+            checker = DuplicateChecker('user', 'blog.hatenablog.com', 'key')
+            is_duplicate, candidate = checker.check_duplicate('新規記事', '新規の本文です')
+            
+            # 重複なしで投稿可能
+            self.assertFalse(is_duplicate)
+            self.assertIsNone(candidate)
+
+
 if __name__ == '__main__':
     import unittest
     unittest.main()
