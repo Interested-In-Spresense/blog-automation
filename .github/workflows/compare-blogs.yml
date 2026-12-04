@@ -6,6 +6,7 @@ on:
 jobs:
   compare:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     
     steps:
       - name: Checkout repository
@@ -47,10 +48,6 @@ jobs:
       - name: Compare articles
         run: |
           python scripts/compare_articles.py
-          # Check for critical consistency issues
-          if grep -q "⚠️.*mismatch" /dev/stdout; then
-            echo "⚠️ Consistency issues detected. Review required."
-          fi
         env:
           LOG_LEVEL: INFO
       

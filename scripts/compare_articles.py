@@ -245,17 +245,19 @@ class ArticleComparator:
             if best_match:
                 self.matched_livedoor_ids.add(livedoor_article['article_id'])
                 self.matched_hatena_ids.add(best_match['article_id'])
-                self.stats['matched'] += 1
+                
+                # 差異がある場合は要確認、ない場合は移行済み
+                status = "needs_review" if differences else "matched"
+                
+                if status == "needs_review":
+                    self.stats['needs_review'] += 1
+                else:
+                    self.stats['matched'] += 1
                 
                 if best_reason == "url_match":
                     self.stats['url_matched'] += 1
                 elif best_reason in ["title_date_exact", "title_date_month"]:
                     self.stats['title_date_matched'] += 1
-                
-                # 差異がある場合は要確認
-                status = "needs_review" if differences else "matched"
-                if status == "needs_review":
-                    self.stats['needs_review'] += 1
                 
                 self.comparison_results.append({
                     'livedoor_id': livedoor_article['article_id'],

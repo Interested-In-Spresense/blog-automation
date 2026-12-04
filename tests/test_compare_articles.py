@@ -434,6 +434,39 @@ class TestArticleComparatorIntegration:
         assert '統計情報' in content
         assert '移行済み' in content
 
+    def test_consistency_check_no_double_counting(self, comparator_with_data):
+        """整合性チェック：二重集計がないことを確認"""
+        comparator_with_data.compare_all()
+        
+        # 統計値を取得
+        matched = comparator_with_data.stats['matched']
+        needs_review = comparator_with_data.stats['needs_review']
+        unmatched = comparator_with_data.stats['unmatched_livedoor']
+        total_livedoor = comparator_with_data.stats['total_livedoor']
+        
+        # 移行済み、要確認、未移行の合計が Livedoor 記事数と一致
+        total = matched + needs_review + unmatched
+        assert total == total_livedoor, \
+            f"Double counting detected: {matched} + {needs_review} + {unmatched} = {total}, expected {total_livedoor}"
+    
+    def test_consistency_check_matched_and_needs_review_disjoint(self, comparator_with_data):
+        """整合性チェック：移行済みと要確認が重複していないことを確認"""
+        comparator_with_data.compare_all()
+        
+        # matched と needs_review の記事 ID が重複していないことを確認
+        matched_ids = set()
+        needs_review_ids = set()
+        
+        for result in comparator_with_data.comparison_results:
+            if result['status'] == 'matched':
+                matched_ids.add(result['livedoor_id'])
+            elif result['status'] == 'needs_review':
+                needs_review_ids.add(result['livedoor_id'])
+        
+        # 重複がないことを確認
+        overlap = matched_ids & needs_review_ids
+        assert len(overlap) == 0, f"Found overlapping articles between matched and needs_review: {overlap}"
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
