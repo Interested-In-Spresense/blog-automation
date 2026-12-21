@@ -571,6 +571,179 @@ class TestDuplicateCheckPagenation(TestCase):
             self.assertIsNone(candidate)
 
 
+class TestFetchEntryIds(TestCase):
+    """fetch_entry_ids.py のテスト"""
+    
+    def test_pagination_with_link_next(self):
+        """ページネーション（link rel="next"）対応テスト"""
+        from fetch_entry_ids import EntryIDFetcher
+        
+        # ページ1
+        page1 = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>記事1</title>
+    <published>2026-12-01T00:00:00Z</published>
+    <link rel="alternate" href="https://spresense.hatenablog.com/entry/2026/12/01/000000"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/111"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+  <link rel="next" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry?page=2"/>
+</feed>'''
+        
+        # ページ2
+        page2 = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>記事2</title>
+    <published>2026-12-02T00:00:00Z</published>
+    <link rel="alternate" href="https://spresense.hatenablog.com/entry/2026/12/04/233413"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/222"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            # ページ1 → ページ2 と返す
+            responses = [mock.Mock(), mock.Mock()]
+            responses[0].status_code = 200
+            responses[0].text = page1
+            responses[1].status_code = 200
+            responses[1].text = page2
+            mock_get.side_effect = responses
+            
+            fetcher = EntryIDFetcher('user', 'blog.hatenablog.com', 'key')
+            entry_id = fetcher.fetch_entry_id_from_url(
+                'https://spresense.hatenablog.com/entry/2026/12/04/233413'
+            )
+            
+            # ページ2 で検出
+            self.assertEqual(entry_id, '222')
+            self.assertEqual(fetcher.stats['pages_fetched'], 2)
+            self.assertEqual(fetcher.stats['articles_checked'], 2)
+    
+    def test_entry_id_verification_with_match(self):
+        """entry_id が設定済みで URL が一致する場合（検証のみ）"""
+        from fetch_entry_ids import EntryIDFetcher
+        
+        entry_response = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>第1回記事</title>
+    <published>2026-12-04T23:34:13Z</published>
+    <link rel="alternate" href="https://spresense.hatenablog.com/entry/2026/12/04/233413"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/232701"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = entry_response
+            mock_get.return_value = response
+            
+            fetcher = EntryIDFetcher('user', 'blog.hatenablog.com', 'key')
+            entry_id = fetcher.fetch_entry_id_from_url(
+                'https://spresense.hatenablog.com/entry/2026/12/04/233413',
+                entry_id='232701'  # 既に設定済み
+            )
+            
+            # 検証成功、全記事検索は不要
+            self.assertEqual(entry_id, '232701')
+            self.assertEqual(fetcher.stats['pages_fetched'], 0)  # 全記事検索なし
+            self.assertTrue(fetcher.stats['entry_found'])
+    
+    def test_entry_id_verification_with_mismatch(self):
+        """entry_id が設定済みで URL が一致しない場合（エラー）"""
+        from fetch_entry_ids import EntryIDFetcher
+        
+        entry_response = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>別の記事</title>
+    <published>2026-12-01T00:00:00Z</published>
+    <link rel="alternate" href="https://spresense.hatenablog.com/entry/2026/12/01/000000"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/user/blog.hatenablog.com/atom/entry/232701"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = entry_response
+            mock_get.return_value = response
+            
+            fetcher = EntryIDFetcher('user', 'blog.hatenablog.com', 'key')
+            entry_id = fetcher.fetch_entry_id_from_url(
+                'https://spresense.hatenablog.com/entry/2026/12/04/233413',
+                entry_id='232701'  # URL が一致しない
+            )
+            
+            # 検証失敗、全記事検索も行わない（早期終了）
+            self.assertIsNone(entry_id)
+    
+    def test_entry_id_not_found_in_all_articles(self):
+        """URL が全記事から見つからない場合"""
+        from fetch_entry_ids import EntryIDFetcher
+        
+        empty_feed = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = empty_feed
+            mock_get.return_value = response
+            
+            fetcher = EntryIDFetcher('user', 'blog.hatenablog.com', 'key')
+            entry_id = fetcher.fetch_entry_id_from_url(
+                'https://spresense.hatenablog.com/entry/2026/12/04/233413'
+            )
+            
+            # 見つからない
+            self.assertIsNone(entry_id)
+            self.assertEqual(fetcher.stats['pages_fetched'], 1)
+            self.assertFalse(fetcher.stats['entry_found'])
+    
+    def test_entry_id_differs_from_url_timestamp(self):
+        """Entry ID が URL のタイムスタンプ部分と異なることを確認"""
+        from fetch_entry_ids import EntryIDFetcher
+        
+        # 重要：rel="edit" の entry_id と rel="alternate" の URL は異なる
+        feed = '''<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:app="http://www.w3.org/2007/app">
+  <entry>
+    <title>Sample Article</title>
+    <published>2026-12-04T23:27:01Z</published>
+    <id>urn:uuid:12345678</id>
+    <link rel="alternate" href="https://spresense.hatenablog.com/entry/2026/12/04/232701"/>
+    <link rel="edit" href="https://blog.hatena.ne.jp/hatena_id/spresense.hatenablog.com/atom/entry/4701232704"/>
+    <app:control><app:draft>no</app:draft></app:control>
+  </entry>
+</feed>'''
+        
+        with mock.patch('requests.Session.get') as mock_get:
+            response = mock.Mock()
+            response.status_code = 200
+            response.text = feed
+            mock_get.return_value = response
+            
+            fetcher = EntryIDFetcher('user', 'blog.hatenablog.com', 'key')
+            entry_id = fetcher.fetch_entry_id_from_url(
+                'https://spresense.hatenablog.com/entry/2026/12/04/232701'
+            )
+            
+            # 重要：entry_id は URL の末尾の "232701" ではなく、
+            # rel="edit" から抽出された "4701232704" でなければならない
+            self.assertEqual(entry_id, '4701232704')
+            # URL タイムスタンプとは異なることを確認
+            self.assertNotEqual(entry_id, '232701')
+            self.assertTrue(fetcher.stats['entry_found'])
+
+
 if __name__ == '__main__':
     import unittest
     unittest.main()

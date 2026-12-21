@@ -2,8 +2,8 @@
 title: "【第1回】ちゃっぴーと一緒にブログ運営を自動化してみる ～新旧ブログの記事を全件比較～"
 categories:
   - ブログ運営自動化
-published_url: "https://spresense.hatenablog.com/entry/2026/12/04/233413"
-entry_id: "232701"
+published_url: "https://spresense.hatenablog.com/entry/2026/12/04/232701"
+entry_id: null
 draft: false
 ---
 

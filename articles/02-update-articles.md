@@ -1,7 +1,9 @@
 ---
 title: "【第2回】ちゃっぴーと一緒にブログ運営を自動化してみる ～投稿済みの記事をGitHub Actionsで更新する～"
 categories: ["ブログ運営自動化"]
-draft: true
+published_url: "https://spresense.hatenablog.com/entry/2026/12/05/080106"
+entry_id: null
+draft: false
 ---
 
 ## はじめに
@@ -198,5 +200,5 @@ PUBLISHED_URL=$(grep "^published_url:" "$FILE" | sed 's/published_url: "\(.*\)"/
 
 **シリーズ記事**
 
-- [◀ 第1回：新旧ブログの記事を全件比較](https://spresense.hatenablog.com/entry/2026/12/04/233413)
+- [◀ 第1回：新旧ブログの記事を全件比較](https://spresense.hatenablog.com/entry/2026/12/04/232701)
 - 第3回：新旧ブログの記事URLの対応表を作る ▶（公開予定）
