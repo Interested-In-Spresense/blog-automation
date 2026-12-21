@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """
-はてなブログの公開記事から entry_id と published_url を取得し、
+はてなブログの公開URLからEntry IDを取得して、
 Markdownファイルに記録するスクリプト
 
 使用方法:
-  python fetch_entry_ids.py <markdown_file> <published_url> [entry_id]
+  python fetch_entry_ids.py <markdown_file> [--url PUBLISHED_URL] [--entry-id ENTRY_ID]
+  python fetch_entry_ids.py <markdown_file>  # Front Matter から自動取得
+
+特徴:
+- Markdown Front Matter から published_url を自動取得
+- published_url の形式を検証
+- AtomPub API の pagination に対応
+- 再試行機能搭載
+- 統計情報をログ出力
 """
 
 import os
@@ -18,26 +26,27 @@ from typing import Optional, Dict, List, Tuple
 import xml.etree.ElementTree as ET
 
 try:
-    import yaml
     import requests
+    from article_parser import parse_front_matter, validate_published_url
 except ImportError as e:
     print(f"Error: Required package not found. {e}")
     print("Install dependencies with: pip install -r requirements.txt")
     sys.exit(1)
 
+# ロギング設定
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
 
-# XML ネームスペース（fetch_hatena.py と共通化）
+# XML ネームスペース
 NAMESPACES = {
     'atom': 'http://www.w3.org/2005/Atom',
     'app': 'http://www.w3.org/2007/app',
 }
 
-# 再試行設定（fetch_hatena.py と共通化）
+# 再試行設定
 MAX_RETRIES = 3
 RETRY_DELAY = 1
 TIMEOUT = 10
@@ -45,7 +54,7 @@ MAX_PAGES = 1000
 
 
 class EntryIDFetcher:
-    """はてなブログ記事から entry_id を取得（fetch_hatena.py と同じロジック）"""
+    """はてなブログ記事から entry_id を取得"""
     
     API_BASE = "https://blog.hatena.ne.jp"
     
@@ -75,7 +84,7 @@ class EntryIDFetcher:
         return f"{self.API_BASE}/{self.hatena_id}/{self.blog_id}/atom/entry"
     
     def _fetch_with_retry(self, url: str) -> Optional[str]:
-        """URL から内容を取得（再試行付き、fetch_hatena.py と共通化）"""
+        """URL から内容を取得（再試行付き）"""
         for attempt in range(MAX_RETRIES):
             try:
                 logger.debug(f"Fetching: {url} (attempt {attempt + 1}/{MAX_RETRIES})")
@@ -100,7 +109,7 @@ class EntryIDFetcher:
         return None
     
     def _parse_atom_feed(self, atom_content: str) -> Tuple[List[Dict], Optional[str]]:
-        """Atom フィードを解析して記事リストと次ページ URL を取得（fetch_hatena.py と共通化）"""
+        """Atom フィードを解析して記事リストと次ページ URL を取得"""
         articles = []
         next_url = None
         
@@ -142,7 +151,7 @@ class EntryIDFetcher:
                     logger.debug(f"Error parsing entry: {e}")
                     continue
             
-            # link rel="next" から次ページ URL を取得（fetch_hatena.py と共通化）
+            # link rel="next" から次ページ URL を取得
             for link in root.findall('.//atom:link', NAMESPACES):
                 if link.get('rel') == 'next':
                     next_url = link.get('href')
@@ -157,7 +166,7 @@ class EntryIDFetcher:
         return articles, next_url
     
     def _verify_entry_by_id(self, entry_id: str) -> Optional[Dict]:
-        """entry_id で直接記事を取得して検証（新規最適化）
+        """entry_id で直接記事を取得して検証
         
         Args:
             entry_id: Entry ID
@@ -287,10 +296,10 @@ class EntryIDFetcher:
             return None
     
     def update_markdown_file(self, file_path: Path, entry_id: str, published_url: str) -> bool:
-        """Markdownファイルに entry_id と published_url を追加
+        """Markdownファイルを更新
         
         Args:
-            file_path: Markdownファイルパス
+            file_path: Markdownファイルのパス
             entry_id: Entry ID
             published_url: 公開URL
         
@@ -298,37 +307,51 @@ class EntryIDFetcher:
             成功時 True
         """
         try:
+            # Front Matter から 既存値を読み込み
+            success, front_matter, error_msg = parse_front_matter(file_path)
+            if not success:
+                logger.error(f"Front Matter の読み込み失敗: {error_msg}")
+                return False
+            
+            # entry_id が既に設定されている場合の警告
+            if front_matter.entry_id and front_matter.entry_id != entry_id:
+                logger.warning(f"⚠️  entry_id が変更されます:")
+                logger.warning(f"   旧: {front_matter.entry_id}")
+                logger.warning(f"   新: {entry_id}")
+            
+            # Markdown を読み込み
             with open(file_path, 'r', encoding='utf-8') as f:
                 content = f.read()
             
-            # Front Matter の抽出
-            if not content.startswith('---'):
-                logger.error("Front Matterが見つかりません")
-                return False
-            
-            parts = content.split('---', 2)
+            # Front Matter と本文を分離
+            parts = content.split('---\n', 2)
             if len(parts) < 3:
-                logger.error("Front Matterの形式が不正です")
+                logger.error("Front Matterの分離に失敗しました")
                 return False
             
-            # YAML をパース・修正
-            front_matter_str = parts[1].strip()
+            front_matter_str = parts[1]
             body = parts[2]
             
-            front_matter = yaml.safe_load(front_matter_str)
-            front_matter['entry_id'] = entry_id
-            front_matter['published_url'] = published_url
+            # Front Matter の YAML を解析（新しい値で更新）
+            front_matter_data = front_matter.raw or {}
+            front_matter_data['entry_id'] = entry_id
+            front_matter_data['published_url'] = published_url
             
-            # YAML をダンプ（コメント保持のため手動処理）
-            updated_front_matter = yaml.dump(front_matter, allow_unicode=True, sort_keys=False)
+            # YAML を再構築
+            import yaml
+            updated_front_matter = yaml.dump(front_matter_data, allow_unicode=True, default_flow_style=False, sort_keys=False)
             
-            # ファイルを更新
+            # Markdown を再構築
             updated_content = f"---\n{updated_front_matter}---\n{body}"
             
+            # ファイルに書き込み
             with open(file_path, 'w', encoding='utf-8') as f:
                 f.write(updated_content)
             
-            logger.info(f"ファイルを更新しました: {file_path}")
+            logger.info(f"✅ ファイルを更新しました: {file_path}")
+            logger.info(f"   entry_id: {entry_id}")
+            logger.info(f"   published_url: {published_url}")
+            
             return True
         except Exception as e:
             logger.error(f"ファイル更新エラー: {e}")
@@ -336,17 +359,30 @@ class EntryIDFetcher:
 
 
 def main():
-    """メイン処理"""
+    """メインプロセス"""
     parser = argparse.ArgumentParser(
-        description='はてなブログ記事から entry_id を取得して Markdown に記録'
+        description='はてなブログの公開URLからEntry IDを取得してMarkdownファイルに記録',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+使用例:
+  # Front Matter から自動取得
+  python fetch_entry_ids.py articles/01-blog-comparison.md
+  
+  # URLを指定
+  python fetch_entry_ids.py articles/01-blog-comparison.md --url "https://spresense.hatenablog.com/entry/2026/12/04/232701"
+  
+  # entry_id を指定して検証
+  python fetch_entry_ids.py articles/01-blog-comparison.md --entry-id 4701232704
+        """
     )
+    
     parser.add_argument(
         'file',
-        help='更新するMarkdownファイルパス'
+        help='Markdownファイル（articles/配下）'
     )
     parser.add_argument(
-        'published_url',
-        help='記事の公開URL'
+        '--url',
+        help='記事の公開URL（指定しない場合はFront Matterから取得）'
     )
     parser.add_argument(
         '--entry-id',
@@ -355,30 +391,47 @@ def main():
     
     args = parser.parse_args()
     
-    # 認証情報の確認
-    hatena_id = os.getenv('HATENA_ID')
-    hatena_api_key = os.getenv('HATENA_API_KEY')
-    hatena_blog_id = os.getenv('HATENA_BLOG_ID', 'spresense.hatenablog.com')
-    
-    logger.info(f"HATENA_ID: {'***' if hatena_id else 'NOT SET'}")
-    logger.info(f"HATENA_API_KEY: {'***' if hatena_api_key else 'NOT SET'}")
-    logger.info(f"HATENA_BLOG_ID: {hatena_blog_id!r}")
+    # 環境変数から認証情報を取得
+    hatena_id = os.environ.get('HATENA_ID')
+    hatena_api_key = os.environ.get('HATENA_API_KEY')
+    hatena_blog_id = os.environ.get('HATENA_BLOG_ID', 'spresense.hatenablog.com')
     
     if not hatena_id or not hatena_api_key:
-        logger.error("環境変数 HATENA_ID, HATENA_API_KEY が設定されていません")
+        logger.error("エラー: 環境変数 HATENA_ID と HATENA_API_KEY を設定してください")
         sys.exit(1)
     
-    # 実行
-    fetcher = EntryIDFetcher(hatena_id, hatena_blog_id, hatena_api_key)
-    
     file_path = Path(args.file)
-    published_url = args.published_url
+    published_url = args.url
     entry_id = args.entry_id
     
     logger.info(f"📄 ファイル: {file_path}")
+    
+    # published_url が指定されていない場合は Front Matter から取得
+    if not published_url:
+        logger.info("🔍 Front Matter から published_url を取得中...")
+        success, front_matter, error_msg = parse_front_matter(file_path)
+        
+        if not success:
+            logger.error(f"❌ Front Matter の読み込み失敗: {error_msg}")
+            sys.exit(1)
+        
+        published_url = front_matter.published_url
+        if not entry_id:
+            entry_id = front_matter.entry_id
+    
     logger.info(f"🔗 公開URL: {published_url}")
     if entry_id:
         logger.info(f"📝 entry_id（検証用）: {entry_id}")
+    
+    # published_url を検証
+    is_valid, validation_error = validate_published_url(published_url)
+    if not is_valid:
+        logger.error(f"❌ published_url の検証失敗: {validation_error}")
+        logger.error(f"❌ API実行を中止します")
+        sys.exit(1)
+    
+    # Entry ID Fetcher を初期化
+    fetcher = EntryIDFetcher(hatena_id, hatena_blog_id, hatena_api_key)
     
     # entry_id を取得・検証
     result_entry_id = fetcher.fetch_entry_id_from_url(published_url, entry_id)

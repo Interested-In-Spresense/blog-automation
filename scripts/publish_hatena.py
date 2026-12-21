@@ -28,6 +28,7 @@ try:
     import yaml
     import requests
     from duplicate_check import check_duplicate_before_publish
+    from article_parser import parse_front_matter
 except ImportError as e:
     print(f"Error: Required package not found. {e}")
     print("Install dependencies with: pip install -r requirements.txt")
@@ -306,37 +307,37 @@ class HatenaAPIClient:
     
     def _parse_markdown_file(self, file_path: Path) -> Optional[ArticleMetadata]:
         """Markdownファイルの解析"""
+        # article_parser を使用して Front Matter を解析
+        success, front_matter, error_msg = parse_front_matter(file_path)
+        
+        if not success:
+            logger.error(f"Front Matterの解析エラー: {error_msg}")
+            return None
+        
+        # 記事本文を取得
         with open(file_path, 'r', encoding='utf-8') as f:
             content = f.read()
         
-        # Front Matter の抽出
-        if not content.startswith('---'):
-            logger.error("Front Matterが見つかりません")
-            return None
-        
         try:
-            parts = content.split('---', 2)
+            parts = content.split('---\n', 2)
             if len(parts) < 3:
                 logger.error("Front Matterの形式が不正です")
                 return None
             
-            front_matter_str = parts[1].strip()
             body = parts[2].strip()
             
-            front_matter = yaml.safe_load(front_matter_str)
-            
             metadata = ArticleMetadata(
-                title=front_matter.get('title', 'Untitled'),
-                categories=front_matter.get('categories', []),
-                draft=front_matter.get('draft', True),
+                title=front_matter.title or 'Untitled',
+                categories=front_matter.categories or [],
+                draft=front_matter.draft,
                 content=body,
-                entry_id=front_matter.get('entry_id'),
-                published_url=front_matter.get('published_url')
+                entry_id=front_matter.entry_id,
+                published_url=front_matter.published_url
             )
             
             return metadata
         except Exception as e:
-            logger.error(f"Front Matterの解析エラー: {e}")
+            logger.error(f"ファイル解析エラー: {e}")
             return None
 
 
