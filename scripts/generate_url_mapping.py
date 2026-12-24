@@ -183,18 +183,27 @@ class URLMappingGenerator:
         """
         candidates = self.hatena_by_livedoor_id.get(livedoor_id, [])
         
-        # 既にマッチ済みの候補を除外
-        available = [a for a in candidates if a.get('id') not in self.matched_hatena_ids]
+        # 既にマッチ済みの候補を除外（URL で判定）
+        available = [a for a in candidates if a.get('url') not in self.matched_hatena_ids]
         
         if not available:
             return None
         
-        if len(available) == 1:
-            # 単独候補：ID完全一致
-            return available[0], 'id_exact_match'
-        else:
-            # 複数候補：ID完全一致だが複数
-            return None, 'duplicate_id_exact'
+        # 枝番なしと枝番付きを分離
+        suffix_versions = [a for a in available if '_' in a.get('url', '')]
+        non_suffix_versions = [a for a in available if '_' not in a.get('url', '')]
+        
+        # 優先順位1: 枝番なしの単独候補 → id_exact_match
+        if len(non_suffix_versions) == 1 and not suffix_versions:
+            return non_suffix_versions[0], 'id_exact_match'
+        
+        # 優先順位2: 枝番付きのみ（単独 or 複数） → 枝番付き候補として処理（別途検出）
+        # ※ ここでは None を返して、ステップ 2.5 で検出させる
+        if suffix_versions and not non_suffix_versions:
+            return None
+        
+        # その他のケース（枝番なし複数、両方混在など） → エラー判定
+        return None
 
     def _match_by_id_with_suffix(self, livedoor_id: str) -> Optional[Tuple[Dict[str, Any], str]]:
         """
@@ -203,15 +212,20 @@ class URLMappingGenerator:
         Returns:
             (hatena_article, matching_method) のタプル、または None
         """
-        for article in self.hatena_public_articles:
-            if article.get('id') in self.matched_hatena_ids:
-                continue
-            
-            url = article.get('url', '')
-            # /entry/{id}_N パターンを探す
-            match = re.search(rf'/entry/{livedoor_id}_\d+', url)
-            if match:
-                return article, 'id_with_suffix_candidate'
+        # hatena_by_livedoor_id から枝番付きの候補を探す
+        candidates = self.hatena_by_livedoor_id.get(livedoor_id, [])
+        
+        # 枝番付きの候補のみフィルタ（すでにマッチ済みを除外）
+        suffix_candidates = [
+            a for a in candidates
+            if '_' in a.get('url', '') and a.get('url') not in self.matched_hatena_ids
+        ]
+        
+        if len(suffix_candidates) == 1:
+            return suffix_candidates[0], 'id_with_suffix_candidate'
+        elif len(suffix_candidates) > 1:
+            # 複数の枝番付き候補→エラー
+            return None, 'duplicate_id_with_suffix'
         
         return None
 
@@ -229,7 +243,8 @@ class URLMappingGenerator:
         
         matches = []
         for article in self.hatena_public_articles:
-            if article.get('id') in self.matched_hatena_ids:
+            # URL で既マッチを判定（id フィールドが None だから）
+            if article.get('url') in self.matched_hatena_ids:
                 continue
             
             hatena_title = self._normalize_title(article.get('title', ''))
@@ -266,7 +281,8 @@ class URLMappingGenerator:
         
         matches = []
         for article in self.hatena_public_articles:
-            if article.get('id') in self.matched_hatena_ids:
+            # URL で既マッチを判定（id フィールドが None だから）
+            if article.get('url') in self.matched_hatena_ids:
                 continue
             
             hatena_title = article.get('title', '')
@@ -288,7 +304,6 @@ class URLMappingGenerator:
     def _map_articles(self) -> bool:
         """記事をマッピング"""
         logger.info("Starting article mapping...")
-        
         for livedoor_article in self.livedoor_articles:
             livedoor_id = self._extract_livedoor_id(livedoor_article.get('url', ''))
             livedoor_url = livedoor_article.get('url', '')
@@ -304,11 +319,18 @@ class URLMappingGenerator:
                 if result:
                     matched_article, matched_method = result
             
-            # ステップ2：Livedoor ID で枝番付き候補
-            if not matched_article and livedoor_id and matched_method != 'duplicate_id_exact':
+            # ステップ2：Livedoor ID で枝番付き候補（ステップ1で見つからない場合のみ）
+            suffix_candidate = None
+            suffix_method = None
+            if not matched_article and livedoor_id:
                 result = self._match_by_id_with_suffix(livedoor_id)
                 if result:
                     matched_article, matched_method = result
+            elif matched_article and matched_method == 'id_exact_match' and livedoor_id:
+                # ステップ1で枝番なし版が見つかった場合、枝番付き版も確認
+                result = self._match_by_id_with_suffix(livedoor_id)
+                if result:
+                    suffix_candidate, suffix_method = result
             
             # ステップ3：タイトル + 公開日時で完全一致
             if not matched_article:
@@ -340,9 +362,26 @@ class URLMappingGenerator:
                     'verification_status': 'verified',
                     'notes': '',
                 })
-                self.matched_hatena_ids.add(matched_article.get('id'))
+                self.matched_hatena_ids.add(matched_article.get('url'))
                 self.stats['mapped'] += 1
                 self.stats['matching_methods'][matched_method] += 1
+                
+                # 枝番付き版も記録（needs_review）
+                if suffix_candidate and suffix_method == 'id_with_suffix_candidate':
+                    self.needs_review_articles.append({
+                        'livedoor_id': livedoor_id,
+                        'livedoor_url': livedoor_url,
+                        'livedoor_title': livedoor_title,
+                        'livedoor_published_at': livedoor_published_at,
+                        'hatena_url': suffix_candidate.get('url'),
+                        'migration_status': 'needs_review',
+                        'matching_method': suffix_method,
+                        'verification_status': 'needs_user_confirmation',
+                        'notes': f'枝番付きURL (/entry/{livedoor_id}_N) の候補を検出: {suffix_candidate.get("url")}',
+                    })
+                    self.matched_hatena_ids.add(suffix_candidate.get('url'))
+                    self.stats['needs_review'] += 1
+                    self.stats['matching_methods'][suffix_method] += 1
             
             elif matched_method == 'id_with_suffix_candidate':
                 # 枝番付きURL候補：needs_review
@@ -351,12 +390,13 @@ class URLMappingGenerator:
                     'livedoor_url': livedoor_url,
                     'livedoor_title': livedoor_title,
                     'livedoor_published_at': livedoor_published_at,
+                    'hatena_url': matched_article.get('url'),
                     'migration_status': 'needs_review',
                     'matching_method': matched_method,
                     'verification_status': 'needs_user_confirmation',
-                    'notes': f'枝番付きURL (/entry/{livedoor_id}_N) の候補を検出',
+                    'notes': f'枝番付きURL (/entry/{livedoor_id}_N) の候補を検出: {matched_article.get("url")}',
                 })
-                self.matched_hatena_ids.add(matched_article.get('id'))
+                self.matched_hatena_ids.add(matched_article.get('url'))
                 self.stats['needs_review'] += 1
                 self.stats['matching_methods'][matched_method] += 1
             
@@ -377,7 +417,7 @@ class URLMappingGenerator:
                     'verification_status': 'verified',
                     'notes': '',
                 })
-                self.matched_hatena_ids.add(matched_article.get('id'))
+                self.matched_hatena_ids.add(matched_article.get('url'))
                 self.stats['mapped'] += 1
                 self.stats['matching_methods'][matched_method] += 1
             
@@ -412,7 +452,7 @@ class URLMappingGenerator:
         
         # Hatena独自の記事を抽出
         for hatena_article in self.hatena_public_articles:
-            if hatena_article.get('id') not in self.matched_hatena_ids:
+            if hatena_article.get('url') not in self.matched_hatena_ids:
                 self.hatena_only_articles.append({
                     'hatena_article_id': hatena_article.get('article_id'),
                     'hatena_url': hatena_article.get('url'),
