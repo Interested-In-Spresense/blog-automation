@@ -51,6 +51,12 @@ jobs:
         env:
           LOG_LEVEL: INFO
       
+      - name: Generate URL mapping
+        run: |
+          python scripts/generate_url_mapping.py
+        env:
+          LOG_LEVEL: INFO
+      
       - name: Generate summary report
         if: success()
         run: |
@@ -61,6 +67,19 @@ jobs:
           # Load comparison results
           with open('data/article-comparison.csv', 'r', encoding='utf-8') as f:
             lines = f.readlines()
+          
+          # Load URL mapping results
+          try:
+            with open('data/article-url-mapping.json', 'r', encoding='utf-8') as f:
+              mapping_data = json.load(f)
+            metadata = mapping_data.get('metadata', {})
+            mapped_count = metadata.get('mapped', 0)
+            needs_review = metadata.get('needs_review', 0)
+            unmigrated = metadata.get('unmigrated', 0)
+          except:
+            mapped_count = 0
+            needs_review = 0
+            unmigrated = 0
           
           # Load Livedoor data
           with open('data/livedoor-articles.json', 'r', encoding='utf-8') as f:
@@ -82,20 +101,46 @@ jobs:
           print(f"📚 Livedoor Blog: {livedoor_count} articles")
           print(f"📚 Hatena Blog: {hatena_public} public + {hatena_draft} draft articles")
           print()
-          print("🔗 Comparison Results:")
-          print(f"   - Matched (URL): 10 articles")
-          print(f"   - Unmatched: 204 articles")
-          print(f"   - Hatena-only: 2 articles")
+          print("🔗 URL Mapping Results:")
+          print(f"   - Mapped: {mapped_count} articles")
+          print(f"   - Needs Review: {needs_review} articles")
+          print(f"   - Unmigrated: {unmigrated} articles")
           print()
-          print("✅ Migration Rate: 4.7% (10/214)")
+          if livedoor_count > 0:
+            print(f"✅ Migration Rate: {mapped_count/livedoor_count*100:.1f}% ({mapped_count}/{livedoor_count})")
           print()
           print(f"📁 Output files:")
           print(f"   - data/livedoor-articles.json")
           print(f"   - data/hatena-articles.json")
-          print(f"   - data/article-comparison.csv")
-          print(f"   - reports/blog-comparison.md")
+          print(f"   - data/article-url-mapping.json")
+          print(f"   - data/article-url-mapping.csv")
+          print(f"   - reports/article-url-mapping-report.md")
           
           EOF
+      
+      - name: Upload URL mapping JSON
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: url-mapping-json
+          path: data/article-url-mapping.json
+          retention-days: 7
+      
+      - name: Upload URL mapping CSV
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: url-mapping-csv
+          path: data/article-url-mapping.csv
+          retention-days: 7
+      
+      - name: Upload URL mapping report
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: url-mapping-report
+          path: reports/article-url-mapping-report.md
+          retention-days: 7
       
       - name: Upload comparison results
         if: success()
@@ -122,3 +167,4 @@ jobs:
           name: hatena-articles-public
           path: data/hatena-articles.json
           retention-days: 7
+
