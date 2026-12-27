@@ -56,9 +56,9 @@ jobs:
           script: |
             const fs = require('fs');
             const path = require('path');
-            const { exec } = require('child_process');
+            const { exec: childExec } = require('child_process');
             const { promisify } = require('util');
-            const execPromise = promisify(exec);
+            const execPromise = promisify(childExec);
             
             // Compare Blogs ワークフローから最新の正常終了した実行を取得
             const runsResponse = await github.rest.actions.listWorkflowRuns({
@@ -215,6 +215,40 @@ jobs:
           
           $CMD
       
+      - name: Show inspection results summary
+        if: success()
+        run: |
+          python3 << 'PYSCRIPT'
+          import json
+          from pathlib import Path
+          
+          # 試行モード結果
+          trial_dir = Path('data/trial')
+          if trial_dir.exists():
+              trial_files = sorted(trial_dir.glob('article-inspection-trial-*.json'), reverse=True)
+              if trial_files:
+                  with open(trial_files[0], 'r', encoding='utf-8') as f:
+                      result = json.load(f)
+                      meta = result['metadata']
+                      print(f"\n試行検査結果:")
+                      print(f"  検査対象: {meta['inspection_target_count']} 記事")
+                      print(f"  成功: {meta['inspection_success_count']} 記事")
+                      print(f"  取得失敗: {meta['fetch_error_count']} 記事")
+                      print(f"  検出問題: {len(result['issues'])} 件")
+          
+          # 全件モード結果
+          full_json = Path('data/article-inspection.json')
+          if full_json.exists():
+              with open(full_json, 'r', encoding='utf-8') as f:
+                  result = json.load(f)
+                  meta = result['metadata']
+                  print(f"\n全件検査結果:")
+                  print(f"  検査対象: {meta['inspection_target_count']} 記事")
+                  print(f"  成功: {meta['inspection_success_count']} 記事")
+                  print(f"  取得失敗: {meta['fetch_error_count']} 記事")
+                  print(f"  検出問題: {len(result['issues'])} 件")
+          PYSCRIPT
+      
       - name: Upload inspection results (sample mode)
         if: github.event.inputs.mode == 'sample' && success()
         uses: actions/upload-artifact@v4
@@ -235,49 +269,6 @@ jobs:
             data/article-inspection-issues.csv
             reports/article-inspection-report.md
           retention-days: 30
-      
-      - name: Upload inspection JSON
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: inspection-json-${{ github.event.inputs.mode }}-${{ github.run_id }}
-          path: |
-            data/article-inspection.json
-            data/trial/
-          retention-days: 30
-          if-no-files-found: ignore
-      
-      - name: Upload inspection CSV
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: inspection-csv-${{ github.event.inputs.mode }}-${{ github.run_id }}
-          path: |
-            data/article-inspection.csv
-            data/trial/
-          retention-days: 30
-          if-no-files-found: ignore
-      
-      - name: Upload issues CSV
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: inspection-issues-csv-${{ github.event.inputs.mode }}-${{ github.run_id }}
-          path: |
-            data/article-inspection-issues.csv
-            data/trial/
-          retention-days: 30
-          if-no-files-found: ignore
-      
-      - name: Upload inspection report
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: inspection-report-${{ github.event.inputs.mode }}-${{ github.run_id }}
-          path: |
-            reports/article-inspection-report.md
-            data/trial/
-          retention-days: 30
           if-no-files-found: ignore
       
       - name: Summary
@@ -286,37 +277,61 @@ jobs:
           echo "## Inspection Complete" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           
-          # JSON から統計情報を抽出
           python3 << 'PYSCRIPT'
           import json
-          with open('data/article-inspection.json', 'r', encoding='utf-8') as f:
-              results = json.load(f)
+          import os
+          from pathlib import Path
           
-          meta = results['metadata']
-          articles = results['articles']
-          issues = results['issues']
+          # 試行モード JSON
+          trial_dir = Path('data/trial')
+          if trial_dir.exists():
+              trial_files = sorted(trial_dir.glob('article-inspection-trial-*.json'), reverse=True)
+              if trial_files:
+                  with open(trial_files[0], 'r', encoding='utf-8') as f:
+                      results = json.load(f)
+                      meta = results['metadata']
+                      articles = results['articles']
+                      issues = results['issues']
+                      
+                      with open('/tmp/summary.md', 'a') as summary:
+                          summary.write(f"### Sample Inspection Results\n\n")
+                          summary.write(f"- **Target**: {meta['inspection_target_count']} articles\n")
+                          summary.write(f"- **Success**: {meta['inspection_success_count']} articles\n")
+                          summary.write(f"- **Needs Review**: {len([a for a in articles if a['inspection_status'] == 'needs_review'])} articles\n")
+                          summary.write(f"- **Fetch Errors**: {meta['fetch_error_count']} articles\n")
+                          summary.write(f"- **Total Issues Found**: {len(issues)} issues\n\n")
           
-          print("### Inspection Results", file=open('/dev/stdout', 'a'))
-          print("", file=open('/dev/stdout', 'a'))
-          print(f"- **Mode**: {meta['inspection_mode']}", file=open('/dev/stdout', 'a'))
-          print(f"- **Inspection Target**: {meta['inspection_target_count']} articles", file=open('/dev/stdout', 'a'))
-          print(f"- **Success**: {meta['inspection_success_count']} articles", file=open('/dev/stdout', 'a'))
-          print(f"- **Needs Review**: {len([a for a in articles if a['inspection_status'] == 'needs_review'])} articles", file=open('/dev/stdout', 'a'))
-          print(f"- **Fetch Errors**: {meta['fetch_error_count']} articles", file=open('/dev/stdout', 'a'))
-          print(f"- **Total Issues Found**: {len(issues)} issues", file=open('/dev/stdout', 'a'))
-          print("", file=open('/dev/stdout', 'a'))
+          # 全件モード JSON
+          full_json = Path('data/article-inspection.json')
+          if full_json.exists():
+              with open(full_json, 'r', encoding='utf-8') as f:
+                  results = json.load(f)
+                  meta = results['metadata']
+                  articles = results['articles']
+                  issues = results['issues']
+                  
+                  with open('/tmp/summary.md', 'a') as summary:
+                      summary.write(f"### Full Inspection Results\n\n")
+                      summary.write(f"- **Target**: {meta['inspection_target_count']} articles\n")
+                      summary.write(f"- **Success**: {meta['inspection_success_count']} articles\n")
+                      summary.write(f"- **Needs Review**: {len([a for a in articles if a['inspection_status'] == 'needs_review'])} articles\n")
+                      summary.write(f"- **Fetch Errors**: {meta['fetch_error_count']} articles\n")
+                      summary.write(f"- **Total Issues Found**: {len(issues)} issues\n\n")
+                      
+                      # 問題タイプ別分布
+                      issue_counts = {}
+                      for issue in issues:
+                          issue_type = issue['issue_type']
+                          issue_counts[issue_type] = issue_counts.get(issue_type, 0) + 1
+                      
+                      if issue_counts:
+                          summary.write("#### Issue Distribution\n\n")
+                          for issue_type, count in sorted(issue_counts.items(), key=lambda x: -x[1])[:10]:
+                              summary.write(f"- {issue_type}: {count}\n")
           
-          # 問題タイプ別分布
-          issue_counts = {}
-          for issue in issues:
-              issue_type = issue['issue_type']
-              issue_counts[issue_type] = issue_counts.get(issue_type, 0) + 1
-          
-          if issue_counts:
-              print("### Issue Distribution", file=open('/dev/stdout', 'a'))
-              print("", file=open('/dev/stdout', 'a'))
-              for issue_type, count in sorted(issue_counts.items(), key=lambda x: -x[1])[:10]:
-                  print(f"- {issue_type}: {count}", file=open('/dev/stdout', 'a'))
-          else:
-              print("### No Issues Detected", file=open('/dev/stdout', 'a'))
+          # サマリーを GITHUB_STEP_SUMMARY に追記
+          if Path('/tmp/summary.md').exists():
+              with open('/tmp/summary.md', 'r') as f:
+                  with open(os.environ.get('GITHUB_STEP_SUMMARY', '/dev/null'), 'a') as summary:
+                      summary.write(f.read())
           PYSCRIPT
