@@ -1,0 +1,217 @@
+name: Inspect Migrated Articles
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Inspection mode'
+        required: true
+        default: 'sample'
+        type: choice
+        options:
+          - sample
+          - all
+      sample_limit:
+        description: 'Sample limit (for sample mode)'
+        required: false
+        default: '10'
+      include_review:
+        description: 'Include needs_review articles'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      
+      - name: Cache Python dependencies
+        uses: actions/cache@v3
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      
+      - name: Verify URL mapping exists
+        run: |
+          if [ ! -f data/article-url-mapping.json ]; then
+            echo "ERROR: article-url-mapping.json not found"
+            exit 1
+          fi
+          
+          # Count the articles and validate structure
+          python3 << 'PYSCRIPT'
+          import json
+          import sys
+          
+          with open('data/article-url-mapping.json', 'r', encoding='utf-8') as f:
+              mapping = json.load(f)
+          
+          if 'metadata' not in mapping:
+              print("ERROR: 'metadata' not found in article-url-mapping.json")
+              sys.exit(1)
+          
+          if 'url_mappings' not in mapping:
+              print("ERROR: 'url_mappings' not found in article-url-mapping.json")
+              sys.exit(1)
+          
+          meta = mapping['metadata']
+          url_mappings = mapping['url_mappings']
+          needs_review = mapping.get('needs_review', [])
+          
+          print("URL Mapping Statistics:")
+          print(f"  Mapped: {meta.get('mapped', len(url_mappings))}")
+          print(f"  Needs Review: {meta.get('needs_review', len(needs_review))}")
+          print(f"  Total: {len(url_mappings) + len(needs_review)}")
+          print(f"\nFirst article: {url_mappings[0]['livedoor_id'] if url_mappings else 'N/A'}")
+          print("URL mapping validation: OK")
+          PYSCRIPT
+      
+      - name: Run sample inspection
+        if: github.event.inputs.mode == 'sample'
+        run: |
+          LIMIT="${{ github.event.inputs.sample_limit }}"
+          INCLUDE_REVIEW="${{ github.event.inputs.include_review }}"
+          
+          CMD="python scripts/inspect_migrated_articles.py --mapping data/article-url-mapping.json --limit $LIMIT"
+          
+          if [ "$INCLUDE_REVIEW" = "true" ]; then
+            CMD="$CMD --include-review"
+          fi
+          
+          $CMD
+          
+      - name: Run full inspection
+        if: github.event.inputs.mode == 'all'
+        run: |
+          INCLUDE_REVIEW="${{ github.event.inputs.include_review }}"
+          
+          CMD="python scripts/inspect_migrated_articles.py --mapping data/article-url-mapping.json --all"
+          
+          if [ "$INCLUDE_REVIEW" = "true" ]; then
+            CMD="$CMD --include-review"
+          fi
+          
+          $CMD
+      
+      - name: Upload inspection results (sample mode)
+        if: github.event.inputs.mode == 'sample' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspection-sample-${{ github.run_id }}
+          path: data/trial/
+          retention-days: 30
+          if-no-files-found: ignore
+      
+      - name: Upload inspection results (full mode)
+        if: github.event.inputs.mode == 'all' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspection-full-${{ github.run_id }}
+          path: |
+            data/article-inspection.json
+            data/article-inspection.csv
+            data/article-inspection-issues.csv
+            reports/article-inspection-report.md
+          retention-days: 30
+      
+      - name: Upload inspection JSON
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspection-json-${{ github.event.inputs.mode }}-${{ github.run_id }}
+          path: |
+            data/article-inspection.json
+            data/trial/
+          retention-days: 30
+          if-no-files-found: ignore
+      
+      - name: Upload inspection CSV
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspection-csv-${{ github.event.inputs.mode }}-${{ github.run_id }}
+          path: |
+            data/article-inspection.csv
+            data/trial/
+          retention-days: 30
+          if-no-files-found: ignore
+      
+      - name: Upload issues CSV
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspection-issues-csv-${{ github.event.inputs.mode }}-${{ github.run_id }}
+          path: |
+            data/article-inspection-issues.csv
+            data/trial/
+          retention-days: 30
+          if-no-files-found: ignore
+      
+      - name: Upload inspection report
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inspection-report-${{ github.event.inputs.mode }}-${{ github.run_id }}
+          path: |
+            reports/article-inspection-report.md
+            data/trial/
+          retention-days: 30
+          if-no-files-found: ignore
+      
+      - name: Summary
+        if: success()
+        run: |
+          echo "## Inspection Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          # JSON から統計情報を抽出
+          python3 << 'PYSCRIPT'
+          import json
+          with open('data/article-inspection.json', 'r', encoding='utf-8') as f:
+              results = json.load(f)
+          
+          meta = results['metadata']
+          articles = results['articles']
+          issues = results['issues']
+          
+          print("### Inspection Results", file=open('/dev/stdout', 'a'))
+          print("", file=open('/dev/stdout', 'a'))
+          print(f"- **Mode**: {meta['inspection_mode']}", file=open('/dev/stdout', 'a'))
+          print(f"- **Inspection Target**: {meta['inspection_target_count']} articles", file=open('/dev/stdout', 'a'))
+          print(f"- **Success**: {meta['inspection_success_count']} articles", file=open('/dev/stdout', 'a'))
+          print(f"- **Needs Review**: {len([a for a in articles if a['inspection_status'] == 'needs_review'])} articles", file=open('/dev/stdout', 'a'))
+          print(f"- **Fetch Errors**: {meta['fetch_error_count']} articles", file=open('/dev/stdout', 'a'))
+          print(f"- **Total Issues Found**: {len(issues)} issues", file=open('/dev/stdout', 'a'))
+          print("", file=open('/dev/stdout', 'a'))
+          
+          # 問題タイプ別分布
+          issue_counts = {}
+          for issue in issues:
+              issue_type = issue['issue_type']
+              issue_counts[issue_type] = issue_counts.get(issue_type, 0) + 1
+          
+          if issue_counts:
+              print("### Issue Distribution", file=open('/dev/stdout', 'a'))
+              print("", file=open('/dev/stdout', 'a'))
+              for issue_type, count in sorted(issue_counts.items(), key=lambda x: -x[1])[:10]:
+                  print(f"- {issue_type}: {count}", file=open('/dev/stdout', 'a'))
+          else:
+              print("### No Issues Detected", file=open('/dev/stdout', 'a'))
+          PYSCRIPT
