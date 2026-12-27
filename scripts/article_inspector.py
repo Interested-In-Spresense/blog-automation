@@ -157,10 +157,10 @@ class ArticleParser:
             if date_elem:
                 article.published_at = date_elem.get_text(strip=True)
             
-            # 本文領域を抽出（.entry-body が Livedoor の標準）
-            content_elem = soup.find('div', class_='entry-body')
+            # 本文領域を抽出（Livedoor の実際の構造: .main クラス）
+            content_elem = soup.find('div', class_='main')
             if not content_elem:
-                return False, article, "Could not find .entry-body"
+                return False, article, "Could not find body element: .main class not found in HTML"
             
             # 本文のテキスト抽出（スクリプト、スタイル、コメント等を除外）
             self._remove_unwanted_elements(content_elem)
