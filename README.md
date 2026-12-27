@@ -235,6 +235,100 @@ GitHub Actions の実行ログで、投稿された記事のURLが表示され�
 
 このプロジェクトはブログ記事の自動化を目的としています。
 
+---
+
+## Phase 4: 移行済みブログ記事の自動検査
+
+### 概要
+
+移行済み記事の内容と表示上の問題を自動検査し、修正すべき記事の一覧を生成します。
+
+### 利用方法
+
+#### ローカルでの試行実行
+
+```bash
+# 少数記事（10件）で試行
+python scripts/inspect_migrated_articles.py --mapping data/article-url-mapping.json --limit 10
+
+# 枝番付きURLの候補も含める
+python scripts/inspect_migrated_articles.py --mapping data/article-url-mapping.json --limit 10 --include-review
+
+# 全記事を検査
+python scripts/inspect_migrated_articles.py --mapping data/article-url-mapping.json --all
+```
+
+#### GitHub Actionsでの実行
+
+1. GitHub リポジトリの「Actions」タブを開く
+2. 「Inspect Migrated Articles」を選択
+3. 「Run workflow」をクリック
+4. 以下を入力：
+   - **Mode**: `sample` または `all`
+   - **Sample limit**: 試行数（`sample` モード時）。デフォルト10
+   - **Include needs_review**: 枝番付きURLの候補も検査対象に含めるか（デフォルト false）
+5. 実行
+
+### 出力ファイル
+
+検査結果は以下のファイルに保存されます：
+
+| ファイル | 形式 | 用途 |
+|---|---|---|
+| `data/article-inspection.json` | JSON | 機械処理用。全検査結果データ |
+| `data/article-inspection.csv` | CSV | Excel等での確認。記事ごと1行 |
+| `data/article-inspection-issues.csv` | CSV | 問題候補の一覧。修正対象の絞り込み用 |
+| `reports/article-inspection-report.md` | Markdown | 人が確認するレポート |
+
+### 検査項目
+
+- **タイトル**: 旧ブログと新ブログでの一致
+- **本文**: 文字数、完全一致の確認。大幅な減少を検出
+- **画像**: 枚数、URL、旧ブログサーバー参照
+- **リンク**: 旧ブログ内部リンク、外部リンク
+- **コード**: ブロック数、行数、欠落候補
+- **文字色**: スタイル属性、読みにくい色指定
+- **iframe/埋め込み**: 旧サービス参照の検出
+
+### 検査結果の分類
+
+各記事は以下のいずれかに分類されます：
+
+| ステータス | 意味 |
+|---|---|
+| `no_issue_detected` | 実施した検査で問題を検出しなかった |
+| `needs_review` | 1件以上の問題候補を検出した |
+| `fetch_error` | 記事HTMLの取得に失敗した |
+| `parse_error` | 本文領域の解析に失敗した |
+
+### テスト
+
+```bash
+# ユニットテスト実行
+pytest tests/test_inspect_migrated_articles.py -v
+
+# カバレッジ確認
+pytest tests/test_inspect_migrated_articles.py --cov=scripts/article_inspector
+```
+
+### トラブルシューティング
+
+#### 「article-url-mapping.json not found」エラー
+
+Phase 3 で URL 対応表が生成されていません。先に以下を実行してください：
+
+```bash
+python scripts/fetch_livedoor.py
+python scripts/fetch_hatena.py
+python scripts/generate_url_mapping.py
+```
+
+#### ネットワークアクセス不可
+
+ローカル環境がインターネットにアクセスできない場合は、GitHub Actions での実行をお試しください。
+
+---
+
 ## 12. お問い合わせ
 
 プロジェクトに関するご質問やご提案は GitHub Issues でお願いします。

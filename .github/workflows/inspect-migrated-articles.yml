@@ -21,6 +21,10 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   inspect:
     runs-on: ubuntu-latest
@@ -30,10 +34,111 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
       
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      
+      - name: Install adm-zip
+        run: npm install -g adm-zip
+      
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      
+      - name: Create data directory
+        run: mkdir -p data
+      
+      - name: Download URL mapping from Compare Blogs
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { exec } = require('child_process');
+            const { promisify } = require('util');
+            const execPromise = promisify(exec);
+            
+            // Compare Blogs ワークフローから最新の正常終了した実行を取得
+            const runsResponse = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'compare-blogs.yml',
+              status: 'completed',
+              conclusion: 'success',
+              per_page: 10
+            });
+            
+            if (!runsResponse.data.workflow_runs || runsResponse.data.workflow_runs.length === 0) {
+              throw new Error('No successful "Compare Blogs" workflow run found. Please run "Compare Blogs" workflow first.');
+            }
+            
+            const latestRun = runsResponse.data.workflow_runs[0];
+            core.info(`Found latest successful run: ${latestRun.name} (ID: ${latestRun.id})`);
+            core.info(`Run date: ${latestRun.created_at}`);
+            
+            // url-mapping-json Artifact を検索
+            const artifactsResponse = await github.rest.actions.listArtifactsForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100
+            });
+            
+            // 最新の正常終了した Compare Blogs 実行の Artifact を検索
+            let urlMappingArtifact = null;
+            for (const artifact of artifactsResponse.data.artifacts) {
+              if (artifact.workflow_run?.id === latestRun.id && 
+                  artifact.name === 'url-mapping-json' &&
+                  !artifact.expired) {
+                urlMappingArtifact = artifact;
+                break;
+              }
+            }
+            
+            if (!urlMappingArtifact) {
+              throw new Error(`"url-mapping-json" artifact not found in the latest successful "Compare Blogs" run (ID: ${latestRun.id}). The artifact may have expired.`);
+            }
+            
+            core.info(`Found artifact: ${urlMappingArtifact.name} (ID: ${urlMappingArtifact.id})`);
+            
+            // Artifact をダウンロード
+            const downloadResponse = await github.rest.actions.downloadArtifact({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              artifact_id: urlMappingArtifact.id,
+              archive_format: 'zip'
+            });
+            
+            // ZIP ファイルを保存
+            const zipPath = 'url-mapping.zip';
+            fs.writeFileSync(zipPath, Buffer.from(downloadResponse.data));
+            core.info(`Downloaded artifact to ${zipPath}`);
+            
+            // ZIP を unzip コマンドで解凍
+            await execPromise(`unzip -q ${zipPath} -d data/`);
+            core.info(`Extracted ZIP contents to data/`);
+            
+            // article-url-mapping.json が存在するか確認
+            if (!fs.existsSync('data/article-url-mapping.json')) {
+              throw new Error('article-url-mapping.json not found in downloaded artifact');
+            }
+            
+            // JSON を検証
+            try {
+              const jsonContent = fs.readFileSync('data/article-url-mapping.json', 'utf-8');
+              const mapping = JSON.parse(jsonContent);
+              core.info(`✅ URL mapping loaded successfully`);
+              core.info(`   - Mapped articles: ${mapping.metadata?.mapped || 'unknown'}`);
+              core.info(`   - Needs review: ${mapping.metadata?.needs_review || 'unknown'}`);
+            } catch (e) {
+              throw new Error(`Invalid JSON in article-url-mapping.json: ${e.message}`);
+            }
+            
+            // 一時ファイルを削除
+            fs.unlinkSync(zipPath);
+            core.info(`Cleaned up temporary ZIP file`);
+      
       
       - name: Cache Python dependencies
         uses: actions/cache@v3
@@ -51,7 +156,7 @@ jobs:
       - name: Verify URL mapping exists
         run: |
           if [ ! -f data/article-url-mapping.json ]; then
-            echo "ERROR: article-url-mapping.json not found"
+            echo "ERROR: article-url-mapping.json not found after download"
             exit 1
           fi
           
